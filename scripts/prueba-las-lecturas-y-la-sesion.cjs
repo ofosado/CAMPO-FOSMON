@@ -99,6 +99,9 @@ traverse(parse(src, { sourceType: 'module', plugins: ['jsx'] }), {
     // el vigilante y saldría NO ARRANCÓ donde tiene que salir ROJO.
     const deps = p.node.arguments[1] ? tajada(p.node.arguments[1]) : '';
     if (deps === '[activo, cargarGP]') pieza.efectoGP ||= t;
+    // Los dos topes duros, por sus dependencias: cada uno vigila un estado.
+    if (deps === '[gpEstado]') pieza.topeGP ||= t;
+    if (deps === '[catalogoEstado]') pieza.topeCatalogo ||= t;
     if (/claimsVersion/.test(t)) pieza.efectoPerfil ||= t;
     if (/onAuthStateChanged/.test(t)) pieza.efectoAuth ||= t;
     // El `activas` del granel: hay tres `activas` en el archivo y el que
@@ -114,6 +117,12 @@ traverse(parse(src, { sourceType: 'module', plugins: ['jsx'] }), {
   VariableDeclarator(p) {
     if (p.node.id.type !== 'Identifier' || !p.node.init) return;
     const n = p.node.id.name;
+    // Los dos cargadores: lo que se afirma de ellos es que DECLARAN la lectura
+    // —ponen 'cargando'— antes de pedir nada, porque ese renglón es lo que
+    // arma el tope. Ver §6.
+    if (n === 'cargarGP')         pieza.cargarGP ||= tajada(p.node.init);
+    if (n === 'cargarCatalogoGP') pieza.cargarCatalogo ||= tajada(p.node.init);
+    if (n === 'GP_TOPE_INTENTO_MS') pieza.plazoDelTope ||= tajada(p.node.init);
     if (n === 'obrasActivasKey')  pieza.llaveGranel ||= tajada(p.node.init);
     if (n === 'todasObras')       pieza.listaPantalla ||= tajada(p.node.init);
     if (n === 'olvidarSesion')    pieza.olvidar ||= tajada(p.node.init);
@@ -123,9 +132,10 @@ traverse(parse(src, { sourceType: 'module', plugins: ['jsx'] }), {
 
 const PEDIDOS = ['PERMISOS', 'veTodasLasObras', 'obrasDeLaSesion', 'esDependencia',
   'esPlataforma', 'GP_SIN_VEREDICTO', '_GP_NOTA', 'frescuraDeGP', 'fechaHoraLegible',
-  'ROL_LABEL', 'C'];
+  'ROL_LABEL', 'C', 'estadoTrasElTope'];
 const ESPERADAS = ['argGP', 'efectoGP', 'chip', 'activasGranel', 'llaveGranel',
-  'listaPantalla', 'efectoPerfil', 'efectoAuth', 'olvidar', 'logout'];
+  'listaPantalla', 'efectoPerfil', 'efectoAuth', 'olvidar', 'logout',
+  'cargarGP', 'cargarCatalogo', 'topeGP', 'topeCatalogo', 'plazoDelTope'];
 const faltan = ESPERADAS.filter(k => !pieza[k]).map(k => `el trozo \`${k}\``);
 let api = null;
 try {
@@ -138,7 +148,7 @@ try {
 if (faltan.length) noArranco(faltan, path.basename(archivo));
 
 const { PERMISOS, obrasDeLaSesion, GP_SIN_VEREDICTO, _GP_NOTA, frescuraDeGP,
-        fechaHoraLegible, ROL_LABEL, C } = api;
+        fechaHoraLegible, ROL_LABEL, C, estadoTrasElTope } = api;
 
 // Cada trozo, ejecutable. `arma` compila la expresión extraída recibiendo por
 // parámetro lo que en la app le llega del entorno del componente.
@@ -158,6 +168,23 @@ if (process.argv.includes('--contraprueba')) {
     cargarGP();`,
      `    if (!activo) { setGpEstado('inactivo'); return; }
     cargarGP();`],
+    // ── #2 · las cuatro formas de reabrir «se queda en cargando» ──────────
+    ['#2 · el resumen vuelve a pedir sin declarar que hay una lectura en vuelo',
+     `    setGpEstado('cargando');
+    setGpLoading(true); setGpError('');`,
+     `    setGpLoading(true); setGpError('');`],
+    ['#2 · el catálogo vuelve a pedir sin declararlo, y él no tenía ni tope',
+     `    setCatalogoEstado('cargando');
+    setCatalogoCargando(true); setCatalogoError('');`,
+     `    setCatalogoCargando(true); setCatalogoError('');`],
+    ['#2 · el reloj pisa cualquier estado, y convierte en fallo una lectura que sí llegó',
+     `const estadoTrasElTope = (estado) => (estado === 'cargando' ? 'error' : estado);`,
+     `const estadoTrasElTope = () => 'error';`],
+    ['#2 · al catálogo se le vuelve a quitar el tope, y se queda cargando para siempre',
+     `  useEffect(() => {
+    if (catalogoEstado !== 'cargando') return;`,
+     `  useEffect(() => {
+    if (catalogoEstado !== 'nunca-es-esto') return;`],
     ['#40 · el chip vuelve a anunciar la falla de una lectura que no ha salido',
      `const GP_SIN_VEREDICTO = new Set(['sin_sesion', 'cargando', 'error_transitorio']);`,
      `const GP_SIN_VEREDICTO = new Set(['cargando', 'error_transitorio']);`],
@@ -498,6 +525,127 @@ check(m2.usuario === null && m2.obras.length === 0 && m2.marca === null && m2.pr
 check(Object.keys(m2.datos).length === 0 && m2.override === null,
   'incluida la parte que es fácil olvidar si cada camino desmonta por su cuenta',
   `${Object.keys(m2.datos).length} obra(s) con datos · override ${JSON.stringify(m2.override)}`);
+
+// ══════════════════════════════════════════════════════════════════════════
+// §6 · NINGUNA LECTURA SE QUEDA CARGANDO SIN QUE ALGUIEN DIGA POR QUÉ
+// ══════════════════════════════════════════════════════════════════════════
+//
+// El #2 —«primer ingreso: GP se queda en cargando»— tenía mitigada la
+// consecuencia y abierta la causa. Medida el 2026-12-01: el tope duro de 20 s
+// se arma mirando `gpEstado === 'cargando'`, y en el primer ingreso el estado
+// es `'sin_sesion'` —lo puso el efecto al montar, sin credencial—; cuando
+// `activo` pasa a `true` el efecto llama a `cargarGP()` y **nadie declaraba
+// que había una lectura en vuelo**, así que el tope no se armaba. Si esa
+// primera lectura no resolvía, la sesión entera se pasaba sin GP.
+//
+// Dos sitios, no uno: la pantalla de Gastos refresca con
+// `onRefreshGP={cargarGP}`, directo y no por `reintentarGP`, así que su
+// refresco tampoco armaba el tope. Y el catálogo estaba peor: no tenía tope.
+//
+// Lo que se afirma aquí es conducta ejecutada: los dos cargadores se CORREN
+// con una lectura que nunca contesta, y se mira la secuencia de estados que
+// ponen. Lo primero tiene que ser 'cargando', porque ése es el renglón del
+// que cuelga el rescate.
+console.log('\n── Ninguna lectura se queda cargando sin un porqué ────────────────────');
+
+// `useCallback` se dobla con la identidad: lo que se quiere es la función de
+// dentro, no la memoización de React.
+const correrCargador = (fuente, nombres, lecturaQueNuncaContesta) => {
+  const estados = [];
+  const errores = [];
+  const nuncaResuelve = () => new Promise(() => {});
+  const dobles = {
+    useCallback: (f) => f,
+    activo: true,
+    httpsCallable: () => async () => ({ data: {} }),
+    fbFn: {}, fbDb: {},
+    doc: (...a) => a.join('/'),
+    getDoc: lecturaQueNuncaContesta ? nuncaResuelve
+      : async () => ({ exists: () => false, data: () => ({}) }),
+    console: { log() {}, error() {}, warn() {} },
+    extraerResumen: (x) => x,
+    PARSER_VERSION: 6,
+    CATALOGO_GP_VERSION: 1,
+    setGpEstado: (e) => estados.push(typeof e === 'function' ? '(función)' : e),
+    setCatalogoEstado: (e) => estados.push(typeof e === 'function' ? '(función)' : e),
+    setGpError: (e) => errores.push(e), setCatalogoError: (e) => errores.push(e),
+    setGpLoading() {}, setCatalogoCargando() {},
+    setGpData() {}, setGpUltActualiz() {}, setGpDetalles() {}, setCatalogoGP() {},
+  };
+  const params = nombres.filter(n => n in dobles);
+  const fn = arma(fuente, params)(...params.map(n => dobles[n]));
+  fn();            // a propósito sin `await`: la lectura colgada no resuelve
+  return { estados, errores };
+};
+
+const NOMBRES = ['useCallback', 'activo', 'httpsCallable', 'fbFn', 'fbDb', 'doc',
+  'getDoc', 'console', 'extraerResumen', 'PARSER_VERSION', 'CATALOGO_GP_VERSION',
+  'setGpEstado', 'setCatalogoEstado', 'setGpError', 'setCatalogoError',
+  'setGpLoading', 'setCatalogoCargando', 'setGpData', 'setGpUltActualiz',
+  'setGpDetalles', 'setCatalogoGP'];
+
+for (const [que, fuente] of [['el resumen', pieza.cargarGP],
+                             ['el catálogo', pieza.cargarCatalogo]]) {
+  const colgada = correrCargador(fuente, NOMBRES, true);
+  check(colgada.estados[0] === 'cargando',
+    `${que}: una lectura que no contesta deja el estado en 'cargando', que es lo que arma el tope`,
+    colgada.estados.length ? `puso: ${colgada.estados.join(' → ')}` : 'NO PUSO NINGÚN ESTADO');
+}
+
+// Y el tope, ejecutado: con el estado en 'cargando' programa su reloj, y lo
+// que el reloj escribe pasa por `estadoTrasElTope`. Con un estado terminal no
+// programa nada — un reloj armado sobre un veredicto ya dado es el que
+// convertiría una lectura que sí llegó en un fallo inventado.
+const PLAZO = Number(pieza.plazoDelTope);
+const correrTope = (fuente, estado, nombreDelEstado) => {
+  let plazo = null, disparo = null;
+  const puesto = [];
+  const dobles = {
+    [nombreDelEstado]: estado,
+    setTimeout: (f, ms) => { plazo = ms; disparo = f; return 1; },
+    clearTimeout() {},
+    GP_TOPE_INTENTO_MS: PLAZO,
+    estadoTrasElTope,
+    setGpEstado: (f) => puesto.push(typeof f === 'function' ? f('cargando') : f),
+    setCatalogoEstado: (f) => puesto.push(typeof f === 'function' ? f('cargando') : f),
+    setGpError: () => {}, setCatalogoError: () => {},
+  };
+  const params = Object.keys(dobles);
+  arma(fuente, params)(...params.map(n => dobles[n]))();
+  if (disparo) disparo();
+  return { plazo, puesto };
+};
+
+check(Number.isFinite(PLAZO) && PLAZO > 0,
+  `el plazo del tope se leyó del archivo y es un número de milisegundos`, String(PLAZO));
+
+for (const [que, fuente, nombre] of [['el resumen', pieza.topeGP, 'gpEstado'],
+                                     ['el catálogo', pieza.topeCatalogo, 'catalogoEstado']]) {
+  const cargando = correrTope(fuente, 'cargando', nombre);
+  check(cargando.plazo === PLAZO,
+    `${que}: con la lectura en vuelo arma su reloj al mismo plazo que el otro canal`,
+    `${cargando.plazo} ms`);
+  check(cargando.puesto[0] === 'error',
+    `${que}: y al vencer saca el estado de 'cargando' con un motivo`,
+    cargando.puesto.length ? cargando.puesto.join(', ') : 'NO ESCRIBIÓ NADA');
+
+  const listo = correrTope(fuente, 'listo', nombre);
+  check(listo.plazo === null,
+    `${que}: con un veredicto ya dado no arma ningún reloj`,
+    listo.plazo === null ? '' : `armó uno a ${listo.plazo} ms`);
+}
+
+// La decisión del reloj, sobre los siete estados que el archivo declara.
+// Pisar un terminal sería inventar un fallo que no hubo.
+const ESTADOS = ['cargando', 'listo', 'sin_sincronizar', 'version_vieja',
+                 'error', 'error_transitorio', 'inactivo', 'sin_sesion'];
+const pisados = ESTADOS.filter(e => estadoTrasElTope(e) !== e);
+check(pisados.length === 1 && pisados[0] === 'cargando',
+  'el reloj sólo pisa «cargando»: los otros siete estados salen de la lectura, no del reloj',
+  pisados.length ? `pisa: ${pisados.join(', ')}` : 'NO PISA NINGUNO, ni «cargando»');
+check(estadoTrasElTope('cargando') === 'error',
+  'y «cargando» vencido se vuelve «error», que es un estado que la pantalla sabe explicar',
+  String(estadoTrasElTope('cargando')));
 
 console.log(fallas === 0
   ? '\nTodas las comprobaciones en verde.'
