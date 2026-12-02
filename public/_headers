@@ -1,0 +1,30 @@
+# ── EL MANIFIESTO SE SIRVE COMO MANIFIESTO ──────────────────────────────────
+#
+# Medido contra producción el 2026-11-26:
+#
+#     curl -o /dev/null -w '%{content_type}' https://app.cotea.com.mx/manifest.webmanifest
+#     → application/octet-stream
+#
+# Netlify no conoce la extensión `.webmanifest`, así que cae en el tipo de «un
+# montón de bytes». El tipo correcto es `application/manifest+json`, y quien lo
+# decide tiene que ser este archivo: dejarlo al servidor es dejar que una
+# decisión del producto la tome la tabla de tipos de un proveedor.
+#
+# ── POR QUÉ SE LISTAN LAS DOS RUTAS Y NO UN COMODÍN ─────────────────────────
+# `/*.webmanifest` sería más corto y dejaría de decir CUÁNTOS manifiestos
+# tiene el producto. Son dos, cada uno de una aplicación instalable distinta,
+# y el día que aparezca un tercero su renglón tiene que escribirse a mano —que
+# es exactamente lo que `prueba-el-manifiesto-se-sirve-como-manifiesto.cjs`
+# exige—. Un comodín habría dejado pasar un manifiesto que nadie revisó.
+#
+# ── LO QUE ESTO NO ARREGLA ──────────────────────────────────────────────────
+# iOS instala la PWA igual con el tipo equivocado, así que esto no desbloquea
+# nada: es que el producto diga la verdad sobre lo que sirve. Chrome sí lo
+# reporta en su auditoría, y un renglón rojo que no importa enseña a ignorar
+# los que sí.
+
+/manifest.webmanifest
+  Content-Type: application/manifest+json
+
+/api/sonda/manifest.webmanifest
+  Content-Type: application/manifest+json
