@@ -38,6 +38,8 @@
 //   · la lista a pintar admite entradas sin url                     → 3 rojas
 
 const path = require('path');
+// Este banco arma las piezas con su propio índice, así que el módulo
+// compartido se le pega delante a mano (ver `fuenteDeModulo`).
 const { fuenteDeModulo } = require('./extraer-de-app.cjs');
 const fs = require('fs');
 
