@@ -11771,6 +11771,20 @@ function Login({onLogin, aviso = ''}){
 // disponible» y el gasto de todas las obras sin medir, por una lectura hecha
 // antes de que hubiera quien la hiciera. El reintento no la salvaba: la falla
 // de permiso es la única que no se reintenta, con razón.
+// ── QUÉ QUEDA CUANDO SE AGOTA EL TOPE DE UNA CARGA ─────────────────────────
+//
+// Los dos canales de GP —el resumen y el catálogo— se leen igual y se cuelgan
+// igual, así que el veredicto del reloj se decide en un solo sitio. Hasta el
+// 2026-12-01 el resumen tenía su tope escrito dentro de su efecto y el
+// catálogo NO TENÍA NINGUNO: una lectura colgada lo dejaba en 'cargando' para
+// siempre, y la pantalla de alta de obra sin lista de la que escoger.
+//
+// **Sólo se pisa 'cargando'.** Si un estado terminal llegó entre que el reloj
+// se disparó y que venció —pasa: la lectura contesta en el último segundo—,
+// manda ese veredicto, porque salió del dato y no del reloj. Escribir 'error'
+// a ciegas convertiría una lectura que sí llegó en un fallo inventado.
+const estadoTrasElTope = (estado) => (estado === 'cargando' ? 'error' : estado);
+
 function useGPConstruct(activo = true) {
   // gpData ahora es el RESUMEN (~50KB): obras con totales pero sin rubros ni proveedores.
   // Para análisis detallado de una obra (rubros + proveedores), cargarDetalleGP(obraId).
@@ -11830,6 +11844,28 @@ function useGPConstruct(activo = true) {
     // credencial deja el estado en una falla terminal que ya no se reintenta.
     if (activo === null) { setGpEstado('sin_sesion'); return; }
     if (!activo) { setGpEstado('inactivo'); return; }
+    // ── EL ESTADO ENTRA EN «CARGANDO» AQUÍ, Y NO EN CADA LLAMADOR ───────────
+    //
+    // Ésta es la causa raíz del #2, y la mitigación de `fix/arranque` la tapaba
+    // sin cerrarla. El tope duro de 20 s —el que promete que «ninguna pantalla
+    // puede quedarse cargando indefinidamente»— se arma mirando
+    // `gpEstado === 'cargando'`. En el primer ingreso el estado es
+    // `'sin_sesion'`, porque el efecto lo puso al montar sin credencial; cuando
+    // `activo` pasa a `true` el efecto se rearma y llama aquí **sin volver a
+    // declarar que hay una lectura en vuelo**. Si esa primera lectura no
+    // resuelve —`getDoc` reintenta por su cuenta y puede no contestar nunca—
+    // nadie saca el estado de ahí: el tope no se armó porque el estado no decía
+    // «cargando». La sesión entera se pasa sin GP y sin un motivo que leer.
+    //
+    // El segundo sitio del mismo agujero: la pantalla de Gastos refresca con
+    // `onRefreshGP={cargarGP}`, directo y no por `reintentarGP`, así que su
+    // refresco tampoco armaba el tope.
+    //
+    // Puesto aquí, los CUATRO que llaman —el efecto de montaje, el vigilante de
+    // reintentos, `reintentarGP` y el botón de Gastos— declaran la lectura por
+    // el mismo sitio. Y no borra cifras de la pantalla: `gpDisponible` pregunta
+    // si HAY dato, no en qué estado va la última lectura.
+    setGpEstado('cargando');
     setGpLoading(true); setGpError('');
     let mensajeError = '';
     try {
@@ -11919,7 +11955,7 @@ function useGPConstruct(activo = true) {
   useEffect(() => {
     if (gpEstado !== 'cargando') return;
     const t = setTimeout(() => {
-      setGpEstado(e => (e === 'cargando' ? 'error' : e));
+      setGpEstado(estadoTrasElTope);
       setGpError(p => p || 'GP no respondió a tiempo. Usa Refrescar.');
     }, GP_TOPE_INTENTO_MS);
     return () => clearTimeout(t);
@@ -11967,6 +12003,11 @@ function useGPConstruct(activo = true) {
   const cargarCatalogoGP = useCallback(async (forzar = false) => {
     if (activo === null) { setCatalogoEstado('sin_sesion'); return; }
     if (!activo) { setCatalogoEstado('inactivo'); return; }
+    // El mismo renglón que en `cargarGP`, y por el mismo motivo: declarar la
+    // lectura es lo que arma el tope. El catálogo estaba peor —no tenía NI
+    // tope NI vigilante de reintentos—, así que una lectura colgada lo dejaba
+    // en 'cargando' para siempre y la pantalla de alta de obra sin lista.
+    setCatalogoEstado('cargando');
     setCatalogoCargando(true); setCatalogoError('');
     let mensajeError = '';
     try {
@@ -12019,6 +12060,18 @@ function useGPConstruct(activo = true) {
     if (!activo) { setCatalogoEstado('inactivo'); return; }
     cargarCatalogoGP();
   }, [activo, cargarCatalogoGP]);
+
+  // El tope duro del catálogo, que no existía. Mismo plazo y misma decisión
+  // que el del resumen: ninguna de las dos listas puede quedarse cargando sin
+  // que alguien diga por qué.
+  useEffect(() => {
+    if (catalogoEstado !== 'cargando') return;
+    const t = setTimeout(() => {
+      setCatalogoEstado(estadoTrasElTope);
+      setCatalogoError(p => p || 'El catálogo de GP no respondió a tiempo. Usa Refrescar.');
+    }, GP_TOPE_INTENTO_MS);
+    return () => clearTimeout(t);
+  }, [catalogoEstado]);
 
   // Reintento manual: devuelve el presupuesto de reintentos automáticos, que
   // si no quedaría gastado para siempre tras la primera racha de fallos.

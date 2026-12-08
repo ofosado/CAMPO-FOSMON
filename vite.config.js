@@ -108,15 +108,38 @@ export default defineConfig({
               expiration: { maxEntries: 20, maxAgeSeconds: 60 * 60 * 24 * 30 }
             }
           },
-          {
-            urlPattern: /^https:\/\/firestore\.googleapis\.com\/.*/i,
-            handler: 'NetworkFirst',
-            options: {
-              cacheName: 'firestore-cache',
-              networkTimeoutSeconds: 5,
-              expiration: { maxEntries: 50, maxAgeSeconds: 60 * 60 * 24 }
-            }
-          }
+          // ── AQUÍ VIVÍA UNA REGLA PARA `firestore.googleapis.com`, Y NO
+          //    HACÍA LO QUE DECÍA ──────────────────────────────────────────
+          //
+          // Era `NetworkFirst` con `networkTimeoutSeconds: 5` y 24 h de vida,
+          // escrita para que las lecturas de datos funcionaran sin red.
+          // **Nunca pudo hacer eso**, y lo que sí hacía era romper lo que
+          // funcionaba. Medido el 2026-11-26 con el inspector de red del
+          // navegador, contra la app corriendo:
+          //
+          //   POST .../Firestore/Listen/channel?…&RID=14446    ← las lecturas
+          //   GET  .../Firestore/Listen/channel?…&RID=rpc&TYPE=xmlhttp
+          //   POST .../Firestore/Write/channel?…&RID=29293
+          //   GET  .../Firestore/Write/channel?…&RID=rpc&TYPE=xmlhttp
+          //
+          // El SDK habla por WebChannel: **los datos van y vienen en POST**, y
+          // `registerRoute` sin método se registra SÓLO para GET. Así que la
+          // regla no veía ni un documento. Los dos únicos GET son los
+          // *backchannel*, que por diseño se quedan abiertos esperando que el
+          // servidor empuje algo — y a ésos les aplicaba un plazo de 5
+          // segundos, o sea que los abortaba y los mandaba a una caché que no
+          // tenía el dato. Un plazo sobre una conexión cuya razón de ser es
+          // durar.
+          //
+          // Y de paso guardaba 24 h en disco la respuesta de un canal
+          // autenticado, en una caché compartida por todo el origen.
+          //
+          // **Quitarla no da lectura fuera de línea, y conviene no creerlo:**
+          // la app no habilita la persistencia de Firestore —no hay
+          // `persistentLocalCache` ni `enableIndexedDbPersistence` en
+          // `App.jsx`, comprobado— así que sin red no se lee, igual que antes.
+          // Lo que se gana es que el canal en vivo deje de cortarse cada 5 s.
+          // Fuera de línea de verdad es una decisión propia, con su renglón.
         ]
       }
     })

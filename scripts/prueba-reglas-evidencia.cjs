@@ -66,8 +66,7 @@ try {
   // `evidenciaNormalizada` —que `evidenciaDeObra` arrastra— reescribe la URL
   // de la foto con `archivoEnCotea`, de su propio módulo. El extractor no
   // sigue imports; se pide aquí, a la vista.
-  app = deApp('evidenciaDeObra', 'evidenciaVigente', 'fraseOrigenEvidencia',
-    { modulos: ['src/archivo-en-cotea.js'] });
+  app = deApp('evidenciaDeObra', 'evidenciaVigente', 'fraseOrigenEvidencia');
 } catch (e) {
   if (!(e instanceof SimboloPerdido)) throw e;
   console.error(e.message);

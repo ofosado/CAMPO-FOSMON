@@ -42,7 +42,10 @@
 //   · en la captura, la foto sin fecha va con las viejas → 2 rojas (§6)
 
 const path = require('path');
+// Este banco arma las piezas con su propio índice, así que el módulo
+// compartido se le pega delante a mano (ver `fuenteDeModulo`).
 const { fuenteDeModulo } = require('./extraer-de-app.cjs');
+const { } = require('./extraer-de-app.cjs');
 const fs = require('fs');
 
 const raiz = path.resolve(__dirname, '..');

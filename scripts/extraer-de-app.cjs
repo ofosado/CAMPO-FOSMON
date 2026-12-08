@@ -130,9 +130,53 @@ function indexar(archivo) {
     return libres;
   };
 
-  const idx = { decl, libresDe };
+  // ── DE DÓNDE VIENE LO QUE ESTE ARCHIVO IMPORTA ──────────────────────────
+  // Sólo módulos del repo (`./…`, `../…`), y sólo el nombre local: con eso el
+  // cierre transitivo de `fuenteDe` puede seguir la pista cuando un símbolo
+  // que hace falta no se declara aquí. Un paquete de `node_modules` no entra:
+  // ésos son del motor y no se extraen.
+  const importado = new Map();
+  traverse(ast, {
+    ImportDeclaration(p) {
+      const de = p.node.source.value;
+      if (!de.startsWith('.')) return;
+      const destino = resolverModulo(path.dirname(archivo), de);
+      if (!destino) return;
+      for (const e of p.node.specifiers) {
+        if (e.type === 'ImportSpecifier') importado.set(e.local.name, destino);
+      }
+    },
+  });
+
+  // ── EL PELIGRO QUE HAY QUE VIGILAR ANTES DE SEGUIR UN IMPORT ────────────
+  // Un módulo con estado mutable de nivel superior NO se puede re-emitir como
+  // un puñado de declaraciones: `let PREFIJO = null` de `src/rutas-org.js` es
+  // una variable que alguien reasigna en tiempo de ejecución, y extraerla
+  // suelta da una copia que nadie reasigna. Por esto se abandonó el intento
+  // del 2026-11-17 de seguir imports. Ahora no se abandona: se MIDE, y el
+  // módulo que tenga estado mutable se niega en voz alta.
+  let mutable = null;
+  traverse(ast, {
+    VariableDeclaration(p) {
+      if (p.scope.parent) return;
+      if (p.node.kind === 'const') return;
+      mutable ||= `${p.node.kind} ${p.node.declarations.map(d => d.id.name || '?').join(', ')}`;
+    },
+  });
+
+  const idx = { decl, libresDe, importado, mutable, archivo };
   _cache.set(archivo, idx);
   return idx;
+}
+
+// `./instante-guardado` → la ruta real. El repositorio escribe los imports sin
+// extensión, así que se prueban las que usa.
+function resolverModulo(dir, especificador) {
+  const base = path.resolve(dir, especificador);
+  for (const f of [base, `${base}.js`, `${base}.jsx`, path.join(base, 'index.js')]) {
+    if (fs.existsSync(f) && fs.statSync(f).isFile()) return f;
+  }
+  return null;
 }
 
 // El CÓDIGO de los símbolos pedidos y de todo lo que necesitan, en el orden
@@ -164,7 +208,71 @@ function fuenteDe(archivo, nombres, { tolerante = false, excluir = [] } = {}) {
   const pedidos = [].concat(nombres).flat();
   const fuera = new Set([].concat(excluir).flat());
   const donde = path.relative(RAIZ, archivo);
-  const { decl, libresDe } = indexar(archivo);
+  const raizIdx = indexar(archivo);
+  const { libresDe } = raizIdx;
+
+  // ── EL ÍNDICE SIGUE LOS IMPORTS DEL REPO ────────────────────────────────
+  //
+  // Hasta el 2026-12-01 el índice era de UN archivo, así que una cuenta que
+  // se mudara a su propio módulo se llevaba consigo a todos los bancos cuyo
+  // cierre llegaba hasta ella: al mover `fechaLocalDeISO` e `instanteGuardado`
+  // a `src/instante-guardado.js`, la suite pasó de 162 en verde a **110 en
+  // verde, 8 en rojo y 44 sin arrancar**. Y el módulo compartido es la única
+  // forma de que `ot.jsx` use una decisión de `App.jsx`, porque `App.jsx`
+  // importa `ot.jsx` y la vuelta no se puede.
+  //
+  // El parche era declarar el módulo banco por banco (`modulos: [...]`), y eso
+  // es una segunda copia del grafo de dependencias: 52 sitios que hay que
+  // acordarse de actualizar. Esto lo resuelve en la capa: cuando el cierre
+  // necesita un nombre que el archivo no declara pero SÍ importa de un módulo
+  // del repo, se indexa ese módulo y se sigue.
+  //
+  // `rango` mantiene el orden: lo del módulo se declara ANTES de lo del
+  // archivo que lo importa, porque de ahí cuelga. Dentro de un mismo archivo
+  // manda el orden del archivo, como siempre.
+  const decl = new Map();
+  for (const [n, d] of raizIdx.decl) decl.set(n, { ...d, rango: 0 });
+  const negados = [];
+  const dichos = new Set();
+  // ── QUÉ GANA CUANDO EL BANCO DOBLA ALGO QUE ESTO PUEDE RESOLVER ─────────
+  // Gana el doble, siempre. Un banco que pasa un nombre por `excluir` está
+  // diciendo «de éste me encargo yo», y traerlo además del módulo lo declara
+  // dos veces: el 2026-12-03 eso dejó sin arrancar a
+  // `prueba-partidas-extraordinarias`, que dobla `CASO` a propósito, con
+  // «Identifier 'CASO' has already been declared». La decisión no es de
+  // comodidad: el doble existe para acotar lo que el banco mide, y la
+  // extracción no tiene por qué saber qué está midiendo.
+  const seguir = (nombre, idx, rango) => {
+    if (fuera.has(nombre)) return null;
+    // Primero, declarado en ESE mismo módulo. Es el caso de `fechaLocalDeISO`,
+    // que vive al lado de `instanteGuardado` y de la que ésta cuelga: sin este
+    // renglón el cierre se paraba en el primer salto y salía un
+    // `is not defined` a media corrida, que es peor que un símbolo perdido
+    // porque no dice qué falta.
+    if (idx !== raizIdx) {
+      const propio = idx.decl.get(nombre);
+      if (propio) { decl.set(nombre, { ...propio, rango, idx }); return idx; }
+    }
+    const destino = idx.importado.get(nombre);
+    if (!destino) return null;
+    const mod = indexar(destino);
+    if (mod.mutable) {
+      // Sin el corte, el mismo nombre se niega una vez por cada rama del
+      // cierre que pasa por él, y el aviso se vuelve ilegible.
+      const yaDicho = `${nombre}@${destino}`;
+      if (dichos.has(yaDicho)) return null;
+      dichos.add(yaDicho);
+      negados.push(`\`${nombre}\` viene de ${path.relative(RAIZ, destino)}, que tiene `
+        + `estado mutable de nivel superior (\`${mod.mutable}\`): re-emitirlo daría `
+        + `una copia que nadie reasigna, así que no se sigue`);
+      return null;
+    }
+    const d = mod.decl.get(nombre);
+    if (!d) return null;
+    decl.set(nombre, { ...d, rango, idx: mod });
+    return mod;
+  };
+  for (const n of pedidos) if (!decl.has(n)) seguir(n, raizIdx, -1);
 
   const faltan = pedidos.filter(n => !decl.has(n));
   if (faltan.length && !tolerante) throw new SimboloPerdido(faltan, donde);
@@ -177,22 +285,33 @@ function fuenteDe(archivo, nombres, { tolerante = false, excluir = [] } = {}) {
   const pendientes = pedidos.filter(n => !fuera.has(n));
   while (pendientes.length) {
     const n = pendientes.pop();
-    if (necesarios.has(n) || !decl.has(n)) continue;
-    const d = decl.get(n);
+    if (necesarios.has(n)) continue;
+    // El nombre puede estar declarado aquí, o venir de un módulo del repo que
+    // este archivo importa. En el segundo caso se indexa y se sigue; y si lo
+    // que hace falta está más adentro, se sigue otra vez desde allá.
+    let d = decl.get(n);
+    if (!d) { seguir(n, raizIdx, -1); d = decl.get(n); }
+    if (!d) continue;
     necesarios.set(n, d);
+    const suIdx = d.idx || raizIdx;
+    const suRango = (d.rango || 0) - 1;
     for (const libre of libresDe(d.fuente)) {
-      if (decl.has(libre) && !fuera.has(libre)) pendientes.push(libre);
+      if (fuera.has(libre)) continue;
+      if (!decl.has(libre)) seguir(libre, suIdx, suRango);
+      if (decl.has(libre)) pendientes.push(libre);
     }
   }
 
   // En el orden en que están en el archivo: ahí se declaran antes de usarse, y
   // reordenar por el grafo rompería las referencias mutuas que sí funcionan por
-  // izado.
-  const piezas = [...necesarios.values()].sort((a, b) => a.inicio - b.inicio);
+  // izado. `rango` va antes: lo que viene de un módulo importado se declara
+  // antes que lo del archivo que lo importa, porque de ahí cuelga.
+  const piezas = [...necesarios.values()]
+    .sort((a, b) => ((a.rango || 0) - (b.rango || 0)) || (a.inicio - b.inicio));
   const cuerpo = piezas.map(d => d.fuente).join('\n\n');
 
   return {
-    cuerpo, piezas, faltan,
+    cuerpo, piezas, faltan, negados,
     presentes: pedidos.filter(n => decl.has(n) && !fuera.has(n)),
   };
 }
@@ -243,13 +362,6 @@ function cierreDe(fuente, { archivo = ARCHIVO, excluir = [] } = {}) {
 // pedido nada—, así que el banco que necesita lo importado lo pide aquí, a la
 // vista, en vez de que el andamiaje lo decida por él.
 //
-// Se pega el fuente DE VERDAD, no un doble: lo que se mide es la función que
-// corre en producción.
-function fuenteDeModulo(rutaRelativa) {
-  const f = path.resolve(RAIZ, rutaRelativa);
-  if (!fs.existsSync(f)) throw new SimboloPerdido([rutaRelativa], 'el repositorio');
-  return fs.readFileSync(f, 'utf8').replace(/^export\s+/gm, '');
-}
 
 // Pide símbolos de un archivo del repo y devuelve un objeto con ellos, ya
 // ejecutables, con sus dependencias de nivel superior resueltas.
@@ -258,15 +370,43 @@ function fuenteDeModulo(rutaRelativa) {
 // delante. Se pide a la vista y no se deduce, porque seguir imports solo no
 // se puede hacer bien —hay módulos con estado mutable de nivel superior— y un
 // índice que trae de más cambia la caja de quien no pidió nada.
+// ── EL FUENTE DE UN MÓDULO DEL REPO, ENTERO ────────────────────────────────
+//
+// Dos mecanismos, y la regla de cuál toca es la misma pregunta: **¿quién
+// extrae?**
+//
+//   · Si el banco pide por `fuenteDe` / `deApp` / `deArchivo`, no hace nada:
+//     desde el 2026-12-01 el cierre SIGUE los imports del repo y trae lo que
+//     haga falta, sin que nadie declare el grafo por segunda vez.
+//   · Si el banco tiene su propio extractor —quedan dos,
+//     `prueba-evidencia-por-semana` y `prueba-galeria-cliente`, que arman las
+//     piezas con su propio índice— esto le da el fuente del módulo para
+//     pegarlo delante. Borrarlo el 2026-12-01 los dejó sin arrancar con
+//     `archivoEnCotea is not defined`, y eso midió para qué servía.
+//
+// Lo que falta para que haya UN mecanismo no es esto: es que esos dos bancos
+// pidan por la capa compartida. Es trabajo propio (ver el #107).
+//
+// Se pega el fuente DE VERDAD, no un doble: lo que se mide es la función que
+// corre en producción.
+function fuenteDeModulo(rutaRelativa) {
+  const f = path.resolve(RAIZ, rutaRelativa);
+  if (!fs.existsSync(f)) throw new SimboloPerdido([rutaRelativa], 'el repositorio');
+  return fs.readFileSync(f, 'utf8').replace(/^export\s+/gm, '');
+}
+
 function deArchivo(archivo, ...nombres) {
+  // La opción `modulos` ya no existe: hasta el 2026-12-01 había que declararle
+  // a mano qué módulos del repo importaba el fuente extraído, y eso es una
+  // segunda copia del grafo de dependencias. `fuenteDe` los sigue sola, y se
+  // niega en voz alta ante un módulo con estado mutable de nivel superior, que
+  // era el único caso por el que no se podía seguir.
   const ultimo = nombres[nombres.length - 1];
-  const opciones = (ultimo && !Array.isArray(ultimo) && typeof ultimo === 'object')
-    ? nombres.pop() : {};
+  if (ultimo && !Array.isArray(ultimo) && typeof ultimo === 'object') nombres.pop();
   const pedidos = nombres.flat();
-  const delante = (opciones.modulos || []).map(fuenteDeModulo).join('\n');
   const { cuerpo } = fuenteDe(archivo, pedidos);
   const devuelve = `return { ${pedidos.join(', ')} };`;
-  return new Function(`"use strict";\n${delante}\n${cuerpo}\n${devuelve}`)();
+  return new Function(`"use strict";\n${cuerpo}\n${devuelve}`)();
 }
 
 // De `src/App.jsx`. Es la llamada que `prueba-herramientas-de-medicion-viven`

@@ -83,25 +83,6 @@ const PCT = v => (typeof v === 'number') ? v.toFixed(2) + '%' : String(v);
 // `Captura` arrastra su cierre transitivo entero: los helpers del cálculo, el
 // léxico, los componentes de UI. No se teclea una lista de dependencias —esa
 // lista sería la segunda copia del grafo y se desincroniza—.
-const PEDIDOS_APP = ['Captura', 'esExtraordinaria', 'soloCatalogo', 'soloExtraordinarias',
-  'importeEjecutadoPartida', 'importeCatalogoPartida', 'desgloseEjecutado',
-  'avanceFisicoPonderado'];
-
-let cuerpoApp, presentesApp;
-try {
-  // `tolerante`: si falta un símbolo, la aserción que lo use sale ROJA en vez
-  // de que el banco no arranque. Contra una versión vieja del archivo no
-  // existen `soloCatalogo` ni los demás, y eso es precisamente lo que la
-  // contraprueba tiene que poder enseñar en rojo.
-  ({ cuerpo: cuerpoApp, presentes: presentesApp } =
-    fuenteDe(ARCH_APP, PEDIDOS_APP, { tolerante: true }));
-} catch (e) {
-  noArranco(`no se pudo extraer de ${path.relative(raiz, ARCH_APP)} — ${e.message}`);
-}
-if (!presentesApp.includes('Captura')) {
-  noArranco(`${path.relative(raiz, ARCH_APP)} no tiene la pantalla de Captura: no hay qué medir`);
-}
-
 // Lo que el motor pone y la app nombra. Todo lo que no es el objeto de la
 // medición entra como pieza de mentira; el resto es el código real.
 const nada = () => {};
@@ -135,6 +116,30 @@ const DEL_ENTORNO = {
   useMemo: React.useMemo, useRef: React.useRef, useState: React.useState,
   where: vacio, writeBatch: () => ({ set: nada, commit: async () => {} }),
 };
+
+const PEDIDOS_APP = ['Captura', 'esExtraordinaria', 'soloCatalogo', 'soloExtraordinarias',
+  'importeEjecutadoPartida', 'importeCatalogoPartida', 'desgloseEjecutado',
+  'avanceFisicoPonderado'];
+
+let cuerpoApp, presentesApp;
+try {
+  // `tolerante`: si falta un símbolo, la aserción que lo use sale ROJA en vez
+  // de que el banco no arranque. Contra una versión vieja del archivo no
+  // existen `soloCatalogo` ni los demás, y eso es precisamente lo que la
+  // contraprueba tiene que poder enseñar en rojo.
+  // `excluir` con las llaves de `DEL_ENTORNO`: desde el 2026-12-03 el
+  // extractor sigue los imports del repo, así que `CASO` —que este banco
+  // dobla a propósito— vendría además de `src/permiso-denegado.js` y quedaría
+  // declarado dos veces. Lo que el banco dobla, el banco lo manda.
+  ({ cuerpo: cuerpoApp, presentes: presentesApp } =
+    fuenteDe(ARCH_APP, PEDIDOS_APP, { tolerante: true, excluir: Object.keys(DEL_ENTORNO) }));
+} catch (e) {
+  noArranco(`no se pudo extraer de ${path.relative(raiz, ARCH_APP)} — ${e.message}`);
+}
+if (!presentesApp.includes('Captura')) {
+  noArranco(`${path.relative(raiz, ARCH_APP)} no tiene la pantalla de Captura: no hay qué medir`);
+}
+
 
 let app;
 try {
