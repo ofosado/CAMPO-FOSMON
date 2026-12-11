@@ -12053,7 +12053,12 @@ function useGPConstruct(activo = true) {
   // teníamos el resumen cargado, las cifras siguen siendo buenas y sería
   // absurdo borrarlas de la pantalla. `gpEstado` explica el porqué aparte.
   return { gpData, gpEstado, gpDisponible: !!(gpData && gpData.obras),
-           gpLoading, gpError, gpUltActualiz, cargarGP, reintentarGP,
+           gpLoading, gpError, gpUltActualiz,
+           // Derivado, no estado: el motivo viaja DENTRO del documento que
+           // la pantalla ya leyó, así que guardarlo aparte sería una
+           // segunda copia que alguien tendría que acordarse de refrescar.
+           gpUltimoIntento: (gpData && gpData.ultimoIntento) || null,
+           cargarGP, reintentarGP,
            cargarDetalleObra, gpDetalles,
            catalogoGP, catalogoEstado, catalogoError, catalogoCargando,
            cargarCatalogoGP };
@@ -15453,7 +15458,7 @@ function PortafolioDependencia({ obras, datosPorObra, onSelectObra }) {
   );
 }
 
-function PantallaObras({onSelect,usuario,obras,setObras,gpData,gpEstado='listo',gpDisponible=true,gpLoading,gpUltActualiz,onRefreshGP,datosPorObra={},marca=null,
+function PantallaObras({onSelect,usuario,obras,setObras,gpData,gpEstado='listo',gpDisponible=true,gpLoading,gpUltActualiz,gpUltimoIntento=null,onRefreshGP,datosPorObra={},marca=null,
   catalogoGP=null,catalogoEstado='cargando',catalogoError='',catalogoCargando=false,onRefreshCatalogo=null}){
   // Si obras es undefined o no es array, normalizar a array vacío para evitar crashes
   if(!obras||!Array.isArray(obras)) obras = [];
@@ -15853,6 +15858,16 @@ function PantallaObras({onSelect,usuario,obras,setObras,gpData,gpEstado='listo',
             tip = f.nivel === 'sinMedir'
               ? 'El documento de GP no trae una fecha de sincronización que se pueda leer.'
               : `Última sincronización: ${fechaHoraLegible(gpUltActualiz)}`;
+            // La edad dice CUÁNTO hace; esto dice POR QUÉ, y son dos acciones
+            // distintas: refrescar, o llamar a quien opera la fuente.
+            const causa = porQueNoSeActualiza(gpUltimoIntento);
+            // El color lo decide `nivelDeGP`, que mira la edad Y la causa: dos
+            // sitios decidiéndolo acabarían discrepando.
+            [color, bg, txt] = paleta[nivelDeGP(f.nivel, causa)];
+            if (causa) {
+              texto = `${texto} · ${causa.corto}`;
+              tip = `${tip}\n${causa.largo}`;
+            }
           }
           return <div title={tip} style={{display:"inline-flex",alignItems:"center",gap:6,marginTop:4,
             padding:"3px 8px",borderRadius:12,background:bg,border:`0.5px solid ${color}`}}>
@@ -29193,6 +29208,45 @@ function fechaHoraLegible(iso) {
   return Number.isFinite(t) ? new Date(t).toLocaleString('es-MX') : null;
 }
 
+// ── POR QUÉ NO SE ACTUALIZA, QUE NO ES LO MISMO QUE CUÁNTO HACE ───────────
+//
+// `frescuraDeGP` contesta «qué tan viejo», y eso solo se lee mal. Medido el
+// 2026-12-11: el origen de GP llevaba **seis días caído** —siete corridas
+// diarias fallidas, todas `502`— y el tablero decía «Gasto GP · hace 6 días».
+// Cierto, y engañoso: «hace 6 días» suena a que nadie apretó Refrescar, así
+// que manda a apretar un botón que tampoco va a servir. La verdad —«la fuente
+// no responde»— manda a llamar a quien la opera, que es otra acción.
+//
+// El motivo ya se registraba, en `global/health`, pero esa ruta sólo la lee
+// `admin_sistema`: para el director que mira el tablero, un dato que no puede
+// leer es un dato que no existe. Por eso el trabajo diario lo deja ahora
+// junto al dato (`ultimoIntento` en `global/gp_construct`) y esto lo lee.
+//
+// Devuelve `null` —y la pantalla no dice nada— en los dos casos en que no hay
+// nada que afirmar: cuando el documento es viejo y no trae el campo, y cuando
+// el último intento SÍ entró. Inventar «la fuente responde bien» a partir de
+// un campo ausente sería afirmar sobre lo que no se midió.
+// Qué tan grave se pinta el chip. La edad sola no alcanza: una fuente que no
+// responde es roja aunque el dato de ayer todavía se vea fresco, porque lo que
+// el color tiene que comunicar no es la antigüedad sino si hay que hacer algo.
+// Vive fuera del JSX para que un banco la pueda EJECUTAR.
+const nivelDeGP = (nivelPorEdad, causa) => (causa ? 'viejo' : nivelPorEdad);
+
+const porQueNoSeActualiza = (intento) => {
+  if (!intento || typeof intento !== 'object') return null;
+  if (intento.ok) return null;
+  const n = Number(intento.fallosSeguidos) || 0;
+  const motivo = String(intento.motivo || '').trim();
+  return {
+    // El conteo va sólo cuando es más de uno: «1 intento» no dice nada que el
+    // verbo no diga ya, y un número de más invita a leerlo como gravedad.
+    corto: n > 1 ? `la fuente no responde · ${n} intentos` : 'la fuente no responde',
+    largo: motivo
+      ? `El último intento falló: ${motivo}`
+      : 'El último intento falló y no dejó motivo escrito.',
+  };
+};
+
 function frescuraDeGP(iso, ahora) {
   const h = haceCuanto(iso, ahora);
   if (!h) return { nivel: 'sinMedir', texto: 'sin fecha de sincronización' };
@@ -29928,7 +29982,7 @@ export default function App(){
   // cortes de abajo son falsos para `null` —ni es dependencia ni es
   // plataforma—, así que sin este renglón la respuesta era «sí, lee», y leía
   // antes de que hubiera con qué (#40).
-  const { gpData, gpEstado, gpDisponible, gpLoading, gpError, gpUltActualiz, cargarGP, reintentarGP, cargarDetalleObra, gpDetalles,
+  const { gpData, gpEstado, gpDisponible, gpLoading, gpError, gpUltActualiz, gpUltimoIntento, cargarGP, reintentarGP, cargarDetalleObra, gpDetalles,
     catalogoGP, catalogoEstado, catalogoError, catalogoCargando, cargarCatalogoGP } = useGPConstruct(
       !usuario ? null : (!esDependencia(usuario) && !esPlataforma(usuario)));
 
@@ -31256,7 +31310,7 @@ export default function App(){
       {screen==="bitacora"&&<Bitacora obras={obras}/>}
       {screen==="salud"&&<PantallaSalud/>}
       {screen==="alertas"&&<PanelAlertas obras={obras} gpData={gpData} onCountChange={setAlertasNoLeidasCount} soloContrato={dep}/>}
-      {screen==="obras"&&<PantallaObras onSelect={entrar} usuario={usuario} obras={obras} setObras={setObras} gpData={gpData} gpEstado={gpEstado} gpDisponible={gpDisponible} gpLoading={gpLoading} gpUltActualiz={gpUltActualiz} onRefreshGP={reintentarGP} datosPorObra={datosPorObra} marca={marca}
+      {screen==="obras"&&<PantallaObras onSelect={entrar} usuario={usuario} obras={obras} setObras={setObras} gpData={gpData} gpEstado={gpEstado} gpDisponible={gpDisponible} gpLoading={gpLoading} gpUltActualiz={gpUltActualiz} gpUltimoIntento={gpUltimoIntento} onRefreshGP={reintentarGP} datosPorObra={datosPorObra} marca={marca}
         catalogoGP={catalogoGP} catalogoEstado={catalogoEstado} catalogoError={catalogoError}
         catalogoCargando={catalogoCargando} onRefreshCatalogo={cargarCatalogoGP}/>}
 

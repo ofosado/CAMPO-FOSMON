@@ -131,7 +131,8 @@ traverse(parse(src, { sourceType: 'module', plugins: ['jsx'] }), {
 });
 
 const PEDIDOS = ['PERMISOS', 'veTodasLasObras', 'obrasDeLaSesion', 'esDependencia',
-  'esPlataforma', 'GP_SIN_VEREDICTO', '_GP_NOTA', 'frescuraDeGP', 'fechaHoraLegible',
+  'esPlataforma', 'GP_SIN_VEREDICTO', '_GP_NOTA', 'frescuraDeGP',
+  'porQueNoSeActualiza', 'nivelDeGP', 'fechaHoraLegible',
   'ROL_LABEL', 'C', 'estadoTrasElTope'];
 const ESPERADAS = ['argGP', 'efectoGP', 'chip', 'activasGranel', 'llaveGranel',
   'listaPantalla', 'efectoPerfil', 'efectoAuth', 'olvidar', 'logout',
@@ -148,7 +149,8 @@ try {
 if (faltan.length) noArranco(faltan, path.basename(archivo));
 
 const { PERMISOS, obrasDeLaSesion, GP_SIN_VEREDICTO, _GP_NOTA, frescuraDeGP,
-        fechaHoraLegible, ROL_LABEL, C, estadoTrasElTope } = api;
+        fechaHoraLegible, ROL_LABEL, C, estadoTrasElTope,
+        porQueNoSeActualiza, nivelDeGP } = api;
 
 // Cada trozo, ejecutable. `arma` compila la expresión extraída recibiendo por
 // parámetro lo que en la app le llega del entorno del componente.
@@ -291,12 +293,15 @@ check(conSesion.pedidas === 1,
 
 // ══ 2. El chip no anuncia la falla de una lectura que no ha salido ════════
 console.log('\n2. #40 · El chip de Gasto GP, tal como lo lee el usuario');
+// `gpUltimoIntento` y las dos cuentas nuevas entran por parámetro: el chip
+// dejó de publicar sólo la edad el 2026-12-11.
 const chip = arma(pieza.chip, ['dep', 'gpDisponible', 'gpEstado', 'gpUltActualiz',
-  'gpLoading', 'onRefreshGP', 'GP_SIN_VEREDICTO', '_GP_NOTA', 'frescuraDeGP',
-  'fechaHoraLegible', 'C', 'React']);
-const pintaChip = (gpEstado, { dep = false, gpDisponible = false, ult = '' } = {}) => {
-  const el = chip(dep, gpDisponible, gpEstado, ult, false, null,
-    GP_SIN_VEREDICTO, _GP_NOTA, frescuraDeGP, fechaHoraLegible, C, React)();
+  'gpUltimoIntento', 'gpLoading', 'onRefreshGP', 'GP_SIN_VEREDICTO', '_GP_NOTA',
+  'frescuraDeGP', 'porQueNoSeActualiza', 'nivelDeGP', 'fechaHoraLegible', 'C', 'React']);
+const pintaChip = (gpEstado, { dep = false, gpDisponible = false, ult = '', intento = null } = {}) => {
+  const el = chip(dep, gpDisponible, gpEstado, ult, intento, false, null,
+    GP_SIN_VEREDICTO, _GP_NOTA, frescuraDeGP, porQueNoSeActualiza, nivelDeGP,
+    fechaHoraLegible, C, React)();
   return el === null ? '' : renderToStaticMarkup(el);
 };
 check(pintaChip('sin_sesion') === '',
