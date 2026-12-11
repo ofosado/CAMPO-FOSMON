@@ -64,7 +64,10 @@ const { ZONA } = require('./reloj.cjs');
 noArranco.vigilarExcepciones('src/App.jsx');
 
 const PEDIDOS = [
-  'frescuraDeGP', 'fechaHoraLegible', 'haceCuanto',
+  // `porQueNoSeActualiza` y `nivelDeGP` entraron el 2026-12-11: el chip ya no
+  // publica sólo la edad, también dice por qué no se actualiza, y el color lo
+  // decide la causa además de la edad.
+  'frescuraDeGP', 'porQueNoSeActualiza', 'nivelDeGP', 'fechaHoraLegible', 'haceCuanto',
   'atrasoDeEstimacion', 'evaluarRiesgos', 'BIBLIOTECA_RIESGOS',
   'capturaMasReciente', 'serieAvanceDeSemanas', 'claveSemanaISO',
   'C', '_GP_NOTA',
@@ -121,7 +124,9 @@ const diaMenos = (k) => {
 
 const construir = (fuenteCuerpo, fuenteTrozo) => {
   const mod = new Function(`"use strict";\n${fuenteCuerpo}\n` +
-    `const chip = (fallo, gpEstado, gpUltActualiz) => {\n${fuenteTrozo}\n` +
+    // `gpUltimoIntento` entró el 2026-12-11: el chip dice además POR QUÉ no se
+    // actualiza. Por omisión `null`, que es lo que trae un documento anterior.
+    `const chip = (fallo, gpEstado, gpUltActualiz, gpUltimoIntento = null) => {\n${fuenteTrozo}\n` +
     `  return { color, bg, txt, texto, tip };\n};\n` +
     `return { ${PEDIDOS.join(', ')}, chip };`)();
   return mod;
@@ -338,7 +343,7 @@ const MUTACIONES = [
                texto: _dias >= 1 ? \`hace \${_dias} días\` : _horas >= 1 ? \`hace \${_horas} h\` : 'hace un momento' };`],
   // El color saliendo de una cuenta y el texto de otra: pueden separarse.
   ['trozo', 'el color sale de una cuenta y el texto de otra',
-    '[color, bg, txt] = paleta[f.nivel];',
+    '[color, bg, txt] = paleta[nivelDeGP(f.nivel, causa)];',
     "[color, bg, txt] = paleta[frescuraDeGP(gpUltActualiz, Date.now() - 80 * 3600000).nivel];"],
   // No poder medir vuelve a fallar hacia el lado tranquilizador.
   ['cuerpo', 'sin fecha legible se vuelve a afirmar «fresco»',

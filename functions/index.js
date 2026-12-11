@@ -2326,6 +2326,57 @@ async function registrarSalud(tipo, ok, mensaje, meta = {}) {
  * Así que salen los dos en el mismo error, con `cause` apuntando al original
  * para que la cadena quede entera.
  */
+// ════════════════════════════════════════════════════════════════════════════
+// EL MOTIVO VIAJA JUNTO AL DATO, NO SÓLO A LA BITÁCORA DE SALUD
+// ════════════════════════════════════════════════════════════════════════════
+//
+// El 2026-12-11 el origen de GP llevaba **seis días caído** —siete corridas
+// diarias fallidas seguidas, todas `502`— y la única forma de enterarse era
+// abrir la lista de trabajos. La pantalla decía «Gasto GP · hace 6 días», que
+// es cierto y se lee mal: suena a que nadie apretó Refrescar.
+//
+// El motivo SÍ se estaba registrando, en `global/health`. Pero esa ruta sólo
+// la puede leer `admin_sistema`, así que el director que mira el tablero no
+// tiene cómo saberlo. Un dato que existe y que quien lo necesita no puede
+// leer es, para él, un dato que no existe.
+//
+// Esto lo deja **junto al dato**, en el mismo documento que la pantalla ya
+// lee: mismo permiso, ninguna regla nueva. Y se escribe con `mergeFields`
+// sobre un solo campo, así que una corrida fallida **no toca** `obras`,
+// `parserVersion` ni `ultimaActualizacion` — el dato viejo sigue siendo el
+// dato viejo, y eso es deliberado: lo que falló fue traer uno nuevo.
+//
+// `fallosSeguidos` se lleva aquí y no se deduce del historial de salud porque
+// son dos documentos con dos permisos, y deducirlo en la pantalla sería la
+// segunda cuenta del mismo número.
+async function anotarIntentoDeGP(ok, motivo) {
+  const ref = admin.firestore().doc("global/gp_construct");
+  let previos = 0;
+  try {
+    const snap = await ref.get();
+    const antes = snap.exists ? (snap.data() || {}).ultimoIntento : null;
+    previos = Number(antes && antes.fallosSeguidos) || 0;
+  } catch (e) {
+    // Si no se puede leer el contador, se sigue: el motivo vale más que el
+    // número, y perder la cuenta es peor que no escribir nada sólo si uno
+    // cree que el número es el dato. No lo es.
+    console.error("no se pudo leer el contador de intentos de GP:", e && e.message);
+  }
+  const intento = {
+    ts: new Date().toISOString(),
+    ok: !!ok,
+    motivo: ok ? "" : String(motivo || "").slice(0, 300),
+    fallosSeguidos: ok ? 0 : previos + 1,
+  };
+  try {
+    await ref.set({ ultimoIntento: intento }, { mergeFields: ["ultimoIntento"] });
+  } catch (e) {
+    // Nunca tumba el trabajo: esto es el aviso, no la tarea.
+    console.error("no se pudo anotar el intento de GP:", e && e.message);
+  }
+  return intento;
+}
+
 async function registrarFalloDeSalud(tipo, error, meta = {}) {
   const original = error?.message || String(error);
   try {
@@ -2560,7 +2611,8 @@ exports.actualizarGPSheet = onSchedule({
       `${r.semanasDisponibles.length} semanas` +
       (r.obrasConError.length ? `, ${r.obrasConError.length} con error` : "");
     console.log(mensaje);
-    await registrarSalud("gp_sync", r.obrasConError.length === 0, mensaje, {
+    const sinError = r.obrasConError.length === 0;
+    await registrarSalud("gp_sync", sinError, mensaje, {
       duracionMs: Date.now() - t0,
       totalObras: r.totalObras,
       semanas: r.semanasDisponibles.length,
@@ -2568,9 +2620,16 @@ exports.actualizarGPSheet = onSchedule({
       renglonesLeidos: r.renglonesLeidos,
       obrasConError: r.obrasConError,
     });
+    // Junto al dato, para que lo lea quien mira el tablero. Una corrida
+    // parcial —algunas obras sí y otras no— cuenta como fallida: el tablero
+    // consolida, así que con una obra sin refrescar el consolidado ya mezcla
+    // dos fechas y quien lo lee tiene que saberlo.
+    await anotarIntentoDeGP(sinError, sinError ? "" :
+      `${r.obrasConError.length} de ${r.totalObras} obras no respondieron`);
   } catch (e) {
     console.error("Error en actualización programada de GP:", e);
     await registrarFalloDeSalud("gp_sync", e, { duracionMs: Date.now() - t0 });
+    await anotarIntentoDeGP(false, e && e.message);
     throw e;
   }
 });
