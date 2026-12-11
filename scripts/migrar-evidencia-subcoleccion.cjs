@@ -237,7 +237,7 @@ const PIEZAS = ['evidenciaDeObra', 'evidenciaVigente', 'evidenciaNormalizada',
 let app;
 try {
   // `evidenciaNormalizada` reescribe la URL de la foto con `archivoEnCotea`,
-  // que vive en su propio módulo para que `App.jsx` y `ot.jsx` compartan UNA
+  // que vive en su propio módulo para que dos archivos compartieran UNA
   // copia. El extractor no sigue imports, así que se pide aquí.
   app = deApp(PIEZAS);
 } catch (e) {

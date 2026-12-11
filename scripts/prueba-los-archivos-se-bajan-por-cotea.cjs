@@ -187,14 +187,14 @@ console.log('\n§5 · y la app pide los archivos por ahí, no por su cuenta');
 // Que la función exista y sea correcta no sirve si la pantalla no la usa. Se
 // mide sobre el fuente de verdad: los sitios que pintan una URL de archivo.
 const app = fs.readFileSync(path.join(raiz, 'src/App.jsx'), 'utf8');
-const ot  = fs.readFileSync(path.join(raiz, 'src/ot.jsx'), 'utf8');
 check(/url: archivoEnCotea\(e\.urlOriginal/.test(app),
   'la foto normalizada —por donde pasa TODA la evidencia— sale reescrita');
 check(/href=\{archivoEnCotea\(a\.url\)\}/.test(app),
   'el adjunto de una estimación también');
-check(/href=\{archivoEnCotea\(ot\.pdfUrl\)\}/.test(ot),
-  'y el PDF de la orden de trabajo');
-check(/from ["']\.\/archivo-en-cotea["']/.test(app) && /from ["']\.\/archivo-en-cotea["']/.test(ot),
+// El PDF de OT era el segundo sitio que pasaba por aquí. Se fue con las
+// Órdenes de Trabajo el 2026-12-11; queda el de `App.jsx`, que es el que
+// de verdad ve un usuario: la evidencia fotográfica.
+check(/from ["']\.\/archivo-en-cotea["']/.test(app),
   'las dos pantallas importan la MISMA función, no una copia cada una');
 
 console.log(`\n${fallas === 0 ? 'VERDE' : `ROJO · ${fallas} en rojo`} — ${fallas === 0

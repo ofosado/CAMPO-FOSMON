@@ -218,8 +218,9 @@ function fuenteDe(archivo, nombres, { tolerante = false, excluir = [] } = {}) {
   // cierre llegaba hasta ella: al mover `fechaLocalDeISO` e `instanteGuardado`
   // a `src/instante-guardado.js`, la suite pasó de 162 en verde a **110 en
   // verde, 8 en rojo y 44 sin arrancar**. Y el módulo compartido es la única
-  // forma de que `ot.jsx` use una decisión de `App.jsx`, porque `App.jsx`
-  // importa `ot.jsx` y la vuelta no se puede.
+  // forma de que un segundo archivo use una decisión de `App.jsx` cuando no
+  // puede importar de vuelta — el caso que lo provocó fue `ot.jsx`, que se
+  // retiró el 2026-12-11; la capa se queda porque el problema no era suyo.
   //
   // El parche era declarar el módulo banco por banco (`modulos: [...]`), y eso
   // es una segunda copia del grafo de dependencias: 52 sitios que hay que
@@ -357,7 +358,7 @@ function cierreDe(fuente, { archivo = ARCHIVO, excluir = [] } = {}) {
 // de un banco: sin los `export`, que es lo único que estorba.
 //
 // Existe desde el 2026-11-25, cuando `archivoEnCotea` salió a su propio módulo
-// para que `App.jsx` y `ot.jsx` compartieran UNA copia. El extractor no sigue
+// para que dos archivos compartieran UNA copia. El extractor no sigue
 // imports —se intentó, y traer de más cambió la caja de bancos que no habían
 // pedido nada—, así que el banco que necesita lo importado lo pide aquí, a la
 // vista, en vez de que el andamiaje lo decida por él.

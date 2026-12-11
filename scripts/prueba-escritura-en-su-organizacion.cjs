@@ -37,7 +37,6 @@
 //        → 2 rojas (§4 y el barrido del §7)
 //   3. `GuardarAvanceBtn`: quitar los dos `if (seSuscribe(...))`
 //        → 1 roja en §5: se vuelven a pedir maquinaria y almacén
-//   4. `src/ot.jsx`: volver `refOT` a `doc(fbDb, 'obras', ...segs)`
 //        → 2 rojas (§6 y el barrido del §7)
 //   5. `rutas-org.js`: que `prefijoOrg()` devuelva '' en vez de lanzar
 //        → 3 rojas en §3, incluida «LO PISÓ LA ESCRITURA HUÉRFANA»: el
@@ -124,7 +123,7 @@ const tokenDe = (uid, claims) => {
 };
 
 // ── Extracción por AST ──────────────────────────────────────────────────────
-// Se extraen las declaraciones REALES de App.jsx y src/ot.jsx. No se copian:
+// Se extraen las declaraciones REALES de App.jsx. No se copian:
 // una copia se desincroniza y entonces la prueba pasa mientras la app falla.
 const astDe = (archivo) => {
   const codigo = fs.readFileSync(archivo, 'utf8');
@@ -458,29 +457,10 @@ function declaracionInterna({ codigo, ast }, contenedor, interna) {
   check(pedCons.includes('avance/maquinaria') && pedCons.includes('avance/materiales'),
         'en constructora se siguen guardando los tres', pedCons.join(', '));
 
-  // ── §6 Las órdenes de trabajo ───────────────────────────────────────────
-  // El módulo armaba sus referencias por segmentos —`doc(fbDb, "obras", id, …)`—
-  // y así se saltaba la decisión de dónde vive la obra.
-  console.log('\n§6 · las órdenes de trabajo también resuelven su organización');
-  const modOt = astDe(path.join(raiz, 'src/ot.jsx'));
-  archivo0 = path.join(raiz, 'src/ot.jsx');
-  const fuenteOt = declaraciones(modOt, ['refOT', 'collOT']);
-  const fabricaOt = new Function('doc', 'collection', 'conOrg',
-    `${fuenteOt}; return { refOT, collOT };`);
-  const { refOT, collOT } = fabricaOt(
-    (_db, ...segs) => segs.join('/'), (_db, ...segs) => segs.join('/'), conOrg);
-
-  limpiarPrefijoOrg();
-  fijarPrefijoOrg('dependencia', ORG_DEP);
-  check(refOT({}, OBRA_DEP, 'ordenes_trabajo', 'OT-1') === `orgs/${ORG_DEP}/obras/${OBRA_DEP}/ordenes_trabajo/OT-1`,
-        'la OT de una dependencia queda bajo su organización',
-        refOT({}, OBRA_DEP, 'ordenes_trabajo', 'OT-1'));
-  check(collOT({}, OBRA_DEP, 'ordenes_trabajo') === `orgs/${ORG_DEP}/obras/${OBRA_DEP}/ordenes_trabajo`,
-        'y el histórico se lee del mismo lugar');
-  limpiarPrefijoOrg();
-  fijarPrefijoOrg('constructora', 'fosmon');
-  check(refOT({}, '0112', 'config', 'ot_dict') === 'obras/0112/config/ot_dict',
-        'y en TAMSA/FOSMON sigue en la raíz, donde están las OT cargadas');
+  // §6 MEDÍA `refOT`/`collOT` de `src/ot.jsx`, y se fue con ellas: las
+  // Órdenes de Trabajo se retiraron el 2026-12-11. La conducta que
+  // afirmaba —que la ruta resuelve su organización— la siguen afirmando
+  // las cinco secciones de arriba sobre los caminos que quedan vivos.
 
   // ── §7 Barrido: ninguna ruta de obra se arma sin conOrg ─────────────────
   // Lo anterior afirma sobre los sitios que YA se arreglaron. Esto es el guard
@@ -488,7 +468,7 @@ function declaracionInterna({ codigo, ast }, contenedor, interna) {
   // `obras` sin pasar por `conOrg` vuelve a abrir el mismo agujero.
   console.log('\n§7 · ningún sitio nuevo arma una ruta de obra sin conOrg');
   const sospechosos = [];
-  for (const archivo of ['src/App.jsx', 'src/ot.jsx']) {
+  for (const archivo of ['src/App.jsx']) {
     const { codigo, ast } = archivo === 'src/App.jsx' ? modApp : modOt;
     traverse(ast, {
       CallExpression(p) {

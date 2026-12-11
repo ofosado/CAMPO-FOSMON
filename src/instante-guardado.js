@@ -24,21 +24,19 @@
 // que no está es que nunca se escribió; un campo que no se puede leer es que
 // alguien escribió algo mal, y eso tiene a quién preguntarle.
 //
-// ── POR QUÉ ESTÁ EN SU PROPIO MÓDULO, Y POR QUÉ TARDÓ ──────────────────────
+// ── POR QUÉ SIGUE EN SU PROPIO MÓDULO ─────────────────────────────────────
 //
-// Vivía en `App.jsx`, y por eso los dos sitios de `src/ot.jsx` que tienen el
-// mismo defecto se quedaron sin arreglar: `App.jsx` importa `ot.jsx` (su
-// renglón 13), así que `ot.jsx` no puede importar de vuelta. Copiar la
-// decisión allá habría sido su sexta copia, en la rama que existía para
-// unificarla.
+// Salió de `App.jsx` para que `src/ot.jsx` pudiera usarla sin importar de
+// vuelta —`App.jsx` importa `ot.jsx`, así que la vuelta no se puede—, y las
+// Órdenes de Trabajo se retiraron el 2026-12-11. **Ese motivo ya no existe, y
+// el módulo se queda igual**, por lo que el viaje dejó: la decisión tiene UNA
+// casa, y moverla de vuelta sería churn con su propio riesgo sobre 162 bancos
+// en verde.
 //
-// Se intentó el 2026-11-17 y se revirtió: la suite cayó de 134 en verde a 119.
-// Se volvió a intentar el 2026-12-03 y también: 162 → 110, con 8 en rojo y 44
-// sin arrancar. Las dos veces la causa fue la misma y no era el módulo — era
-// que la extracción de los bancos no sabía seguir un `import`, así que todo
-// banco cuyo cierre llegaba hasta `fechaLocalDeISO` se quedaba sin resolver.
-// Arreglada la capa (2026-12-03) quedaron 13, y los 13 tenían su propio
-// extractor. Cerrar ESO es lo que permitió esto.
+// Lo que de verdad valió del #107 no fue el módulo: fue que para moverlo hubo
+// que enseñarle a la extracción de los bancos a seguir un `import`, y eso sigue
+// en pie. Dos intentos se revirtieron —2026-11-17 y 2026-12-03— midiendo cada
+// vez cuántos bancos caían, hasta que el número bajó de 52 a 12 y de 12 a cero.
 export const fechaLocalDeISO = (txt) => {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(txt || ''));
   if (!m) return null;

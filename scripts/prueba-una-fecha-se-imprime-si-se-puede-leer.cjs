@@ -66,18 +66,6 @@ const { ZONA } = require('./reloj.cjs');
 const { fuenteDeApp } = require('./extraer-de-app.cjs');
 const noArranco = require('./no-arranco.cjs');
 
-// `ot.jsx` entra por §6. Se lee aparte de `App.jsx` porque los dos sitios que
-// faltaban viven ahí, y es el motivo por el que la decisión salió a su propio
-// módulo: `App.jsx` importa `ot.jsx`, así que la vuelta no se puede.
-const fs = require('fs');
-const path = require('path');
-const raizRepo = path.resolve(__dirname, '..');
-const ARCH_OT = process.env.ARCHIVO_OT || path.join(raizRepo, 'src/ot.jsx');
-// Variable y no constante a propósito: la contraprueba muta el fuente de
-// `ot.jsx` igual que muta el de `App.jsx`, y §6 lee de aquí.
-let FUENTE_OT = require('fs').readFileSync(ARCH_OT, 'utf8');
-const { parse } = require(path.join(raizRepo, 'node_modules/@babel/parser'));
-const traverse = require(path.join(raizRepo, 'node_modules/@babel/traverse')).default;
 
 noArranco.vigilarExcepciones(__filename);
 
@@ -289,83 +277,11 @@ function correr(fuente) {
     'y esa frase no es la fecha cruda recortada: es el día en palabras',
     `dijo «${A.fraseNotaEditada(ISO)}»`);
 
-  // ══ §6 · LOS DOS SITIOS DE `ot.jsx`, QUE TARDARON DOS INTENTOS ═══════════
-  //
-  // Eran el resto de este renglón y no entraban por una razón de estructura:
-  // `App.jsx` importa `ot.jsx`, así que `ot.jsx` no podía importar de vuelta
-  // la decisión, y copiarla allá habría sido su sexta copia. Ahora la decisión
-  // vive en `src/instante-guardado.js` y los dos sitios pasan por ella.
-  //
-  // Se EXTRAEN POR DÓNDE VIVEN —no por nombre: no tienen— y se EJECUTAN. Lo
-  // que se afirma es la frase que el usuario lee.
-  {
-    const srcOT = FUENTE_OT;
-    const astOT = parse(srcOT, { sourceType: 'module', plugins: ['jsx'] });
-
-    // (a) El aviso de OT duplicada: el bloque que revienta con el motivo.
-    let bloqueDup = null;
-    // (b) El pie de cada OT del histórico: la flecha que se llama sin
-    //     argumentos dentro del JSX.
-    let pieHistorico = null;
-    traverse(astOT, {
-      IfStatement(p) {
-        const t = srcOT.slice(p.node.start, p.node.end);
-        if (/dupSnap\.exists\(\)/.test(srcOT.slice(p.node.test.start, p.node.test.end)))
-          bloqueDup ||= t;
-      },
-      CallExpression(p) {
-        if (p.node.callee.type !== 'ArrowFunctionExpression') return;
-        if (p.node.arguments.length) return;
-        const t = srcOT.slice(p.node.callee.start, p.node.callee.end);
-        if (/instanteGuardado\(ot\.subidoEn\)/.test(t)) pieHistorico ||= t;
-      },
-    });
-
-    if (!bloqueDup || !pieHistorico) {
-      check(false, 'los dos sitios de `ot.jsx` siguen donde este banco los busca',
-        `aviso de duplicada: ${bloqueDup ? 'sí' : 'NO'} · pie del histórico: ${pieHistorico ? 'sí' : 'NO'}`);
-    } else {
-      // El aviso. Se corre el bloque con un `dupSnap` que sí existe y se
-      // atrapa el Error: su mensaje es lo que el usuario lee.
-      const avisoCon = (subidoEn) => {
-        const f = new Function('dupSnap', 'meta', 'instanteGuardado', `"use strict";
-          ${bloqueDup}
-          return null;`);
-        try {
-          f({ exists: () => true, data: () => ({ subidoEn, subidoPorNombre: 'Residente' }) },
-            { numero: 'OT-900' }, A.instanteGuardado);
-          return '(no avisó)';
-        } catch (e) { return e.message; }
-      };
-      const legible = avisoCon(ISO);
-      check(/ya fue cargada el /.test(legible) && !/Invalid Date/.test(legible),
-        'con una fecha legible, el aviso de OT duplicada dice cuándo se cargó',
-        legible.slice(0, 92));
-      for (const [que, valor] of TODAS_ILEGIBLES) {
-        const m = avisoCon(valor);
-        check(!/Invalid Date/.test(m) && /no se puede leer/.test(m),
-          `con ${que}, el aviso dice que la fecha no se puede leer`, m.slice(0, 92));
-      }
-      const sinCampo = avisoCon(undefined);
-      check(/en fecha desconocida/.test(sinCampo),
-        'y sin el campo dice «desconocida», que no es lo mismo que ilegible',
-        sinCampo.slice(0, 92));
-
-      // El pie del histórico. Devuelve la cadena que se pega al nombre.
-      const pieCon = (subidoEn) => new Function('ot', 'instanteGuardado',
-        `"use strict"; return (${pieHistorico})();`)({ subidoEn }, A.instanteGuardado);
-      check(/^ · /.test(pieCon(ISO)) && !/Invalid Date/.test(pieCon(ISO)),
-        'el pie del histórico imprime la fecha cuando se puede leer', pieCon(ISO));
-      for (const [que, valor] of TODAS_ILEGIBLES) {
-        check(pieCon(valor) === ' · con fecha ilegible',
-          `el pie con ${que} lo dice en vez de imprimir basura`,
-          JSON.stringify(pieCon(valor)));
-      }
-      check(pieCon(undefined) === '',
-        'y sin el campo no dice nada: nunca se escribió, no hay nada que reportar',
-        JSON.stringify(pieCon(undefined)));
-    }
-  }
+  // §6 MEDÍA LOS DOS SITIOS DE `src/ot.jsx`, y se fue con ellos: las
+  // Órdenes de Trabajo se retiraron el 2026-12-11 —se construyeron para
+  // TAMSA, no funcionaron y no van a aplicar—. No se borra una prueba
+  // porque estorbe: se borra cuando la conducta que afirmaba deja de
+  // existir, y entonces hay que borrarla, no dejarla verde sobre nada.
 
   return fallos;
 }
@@ -416,31 +332,6 @@ const MUTACIONES = [
     `d.toLocaleString('es-MX', {timeZone:'UTC',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})`],
 ];
 
-// Las de `ot.jsx`, que viajan por su propio fuente. Cada una es una forma de
-// volver a imprimir por existir el campo en vez de por poder leerlo.
-const MUTACIONES_OT = [
-  ['el aviso de OT duplicada vuelve a imprimir «Invalid Date»',
-    `        const i = instanteGuardado(d.subidoEn);
-        const cuando = i ? \`el \${i.toLocaleString("es-MX")}\`
-          : (d.subidoEn ? "en una fecha que no se puede leer" : "en fecha desconocida");`,
-    `        const cuando = d.subidoEn ? \`el \${new Date(d.subidoEn).toLocaleString("es-MX")}\` : "en fecha desconocida";`],
-  ['el aviso confunde ausente con ilegible: las dos dicen «desconocida»',
-    `          : (d.subidoEn ? "en una fecha que no se puede leer" : "en fecha desconocida");`,
-    `          : "en fecha desconocida";`],
-  // La mutación DEJA EN PIE la llamada a `instanteGuardado`, que es con lo que
-  // §6 localiza el sitio, y rompe sólo la decisión: imprime por existir el
-  // campo. Una mutación que se llevara el anclaje pondría el banco en rojo por
-  // no encontrar el trozo, y eso es andamiaje, no conducta.
-  ['el pie del histórico vuelve a imprimir por existir el campo',
-    `                  const i = instanteGuardado(ot.subidoEn);
-                  if (i) return \` · \${i.toLocaleString("es-MX")}\`;`,
-    `                  const i = instanteGuardado(ot.subidoEn);
-                  if (ot.subidoEn) return \` · \${new Date(ot.subidoEn).toLocaleString("es-MX")}\`;`],
-  ['el pie se calla cuando la fecha no se puede leer, y callar es perder el hecho',
-    `                  return ot.subidoEn ? " · con fecha ilegible" : "";`,
-    `                  return "";`],
-];
-
 if (process.argv.includes('--contraprueba')) {
   console.log('CONTRAPRUEBA · cada mutación tiene que salir en ROJO\n');
   let sobrevivieron = 0;
@@ -470,40 +361,11 @@ if (process.argv.includes('--contraprueba')) {
       sobrevivieron++;
     }
   }
-  // Y las de `ot.jsx`: mismo trato, por su propio fuente. Se restaura entre
-  // una y otra para que cada mutación se mida sola.
-  const OT_ORIGINAL = FUENTE_OT;
-  for (const [titulo, de, a] of MUTACIONES_OT) {
-    if (!OT_ORIGINAL.includes(de)) {
-      console.error(`NO ARRANCÓ: la mutación «${titulo}» no halló su anclaje en ot.jsx`);
-      console.error(`  buscaba: ${de.slice(0, 90)}`);
-      process.exit(2);
-    }
-    FUENTE_OT = OT_ORIGINAL.replace(de, a);
-    let fallos;
-    process.env.CALLADO = '1';
-    try { fallos = correr(cuerpo); }
-    catch (e) {
-      console.error(`NO ARRANCÓ: la mutación «${titulo}» revienta el trozo de ot.jsx ` +
-                    `en vez de romper la semántica: ${e.message}`);
-      process.exit(2);
-    }
-    delete process.env.CALLADO;
-    FUENTE_OT = OT_ORIGINAL;
-    if (fallos.length) {
-      console.log(`   ✓ ROJO  ${titulo}  ·  ${fallos.length} aserción(es) mordieron`);
-      console.log(`           la primera: ${fallos[0]}`);
-    } else {
-      console.log(`   ✗ PASÓ  ${titulo}  ·  NADIE la detectó`);
-      sobrevivieron++;
-    }
-  }
-
   if (sobrevivieron) {
     console.error(`\nROJO: ${sobrevivieron} mutación(es) sobrevivieron. Las aserciones no muerden.`);
     process.exit(1);
   }
-  console.log(`\nverde: las ${MUTACIONES.length + MUTACIONES_OT.length} mutaciones salieron en rojo.`);
+  console.log(`\nverde: las ${MUTACIONES.length} mutaciones salieron en rojo.`);
   process.exit(0);
 }
 
