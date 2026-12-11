@@ -20,6 +20,7 @@ const path = require('path');
 const raiz = path.resolve(__dirname, '..');
 const { parse } = require(path.join(raiz, 'node_modules/@babel/parser'));
 const traverse = require(path.join(raiz, 'node_modules/@babel/traverse')).default;
+const { preludioDeModulos, ARCHIVO: ARCHIVO_APP } = require('./extraer-de-app.cjs');
 const noArranco = require('./no-arranco.cjs');
 
 // Si este banco revienta, es NO ARRANCÓ (2) y no rojo (1). Ver `no-arranco`.
@@ -59,7 +60,11 @@ traverse(ast, {
 // estimación: los KPIs de esta pantalla dejaron de llevar cada uno su suma y su
 // criterio de «pagada». Van todas, aunque un KPI sólo use dos, porque la lista
 // que se poda al mínimo es la que vuelve a romperse a la siguiente.
-const RAIZ = ['tok', 'C', 'fechaLocalDeISO', 'atrasoDeEstimacion',
+// `fechaLocalDeISO` SALIÓ de esta lista el 2026-12-09: vive en
+// `src/instante-guardado.js` y entra por `preludioDeModulos`, no por aquí.
+// Dejarla aquí la daba por perdida y el banco no arrancaba.
+const DE_MODULO = ['fechaLocalDeISO'];
+const RAIZ = ['tok', 'C', 'atrasoDeEstimacion',
   '_ne', 'ESTATUS_PAGADA', 'montoDeEstimacion', 'esEstimacionPagada',
   'esEstimacionFacturada', 'esEstimacionEnProceso', 'esEstimacionPorCobrar',
   'sumaDeEstimaciones'];
@@ -91,8 +96,14 @@ const NECESARIAS = ['_pct', 'cE', 'totalEst', 'pagadas', 'pagadoBruto', 'cobrado
 const faltan = [...NECESARIAS.filter(n => !decl[n]), ...RAIZ.filter(n => !raizDecl[n])];
 if (faltan.length) noArranco(faltan);
 
+const PRELUDIO = preludioDeModulos(ARCHIVO_APP, [...DE_MODULO, ...RAIZ, ...NECESARIAS]);
+if (!DE_MODULO.every(n => PRELUDIO.includes(`const ${n} =`)))
+  noArranco(DE_MODULO.filter(n => !PRELUDIO.includes(`const ${n} =`)),
+    'los módulos que src/App.jsx importa');
+
 const montar = (obra, estimaciones) => new Function('obra', 'estimaciones', `
   "use strict";
+  ${PRELUDIO}
   ${RAIZ.map(n => `const ${n} = ${raizDecl[n]};`).join('\n  ')}
   ${NECESARIAS.map(n => `const ${n} = ${decl[n]};`).join('\n  ')}
   return { cE, totalEst, pagadoBruto, cobradoEfectivo, facturado,

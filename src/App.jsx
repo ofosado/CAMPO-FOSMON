@@ -9,6 +9,7 @@ import { getAuth, signInWithEmailAndPassword, signOut, getIdToken, getIdTokenRes
 import { getFirestore, doc, setDoc, getDoc, getDocFromServer, collection, getDocs, deleteDoc, addDoc, query, where, orderBy, limit, onSnapshot, updateDoc, serverTimestamp, writeBatch } from "firebase/firestore";
 import { getStorage, ref as storageRef, uploadString, getDownloadURL, deleteObject } from "firebase/storage";
 import { archivoEnCotea } from "./archivo-en-cotea";
+import { fechaLocalDeISO, instanteGuardado } from "./instante-guardado";
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { CargarOT, HistoricoOT } from "./ot.jsx";
 import { subscribeToPWAUpdates } from "./pwa-update.js";
@@ -3702,13 +3703,6 @@ const capturaMasReciente = (quedaba, llega) => {
   return tl > tq ? llega : quedaba;
 };
 
-const fechaLocalDeISO = (txt) => {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(txt || ''));
-  if (!m) return null;
-  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  if (isNaN(d.getTime()) || d.getMonth() !== Number(m[2]) - 1) return null;
-  return d;
-};
 
 // ── EN QUÉ CALENDARIO CAE UN INSTANTE ──────────────────────────────────────
 //
@@ -5606,20 +5600,9 @@ const fechaEnPalabras = (d) => d instanceof Date && !isNaN(d)
 // Ausente y «ilegible» no son el mismo estado y no se imprimen igual. Un campo
 // que no está es que nunca se escribió; un campo que no se puede leer es que
 // alguien escribió algo mal, y eso tiene a quién preguntarle.
-const instanteGuardado = (v) => {
-  if (v instanceof Date) return Number.isFinite(v.getTime()) ? v : null;
-  if (!v) return null;
-  // Una fecha SIN hora es un día del calendario, no un instante, y los dos no
-  // se leen igual: `Date.parse('2026-11-05')` da la medianoche UTC, que en
-  // México es el 4 a las 18:00. Imprimirla así adelanta el día entero.
-  // `fechaLocalDeISO` construye la medianoche de acá, que es lo que quiso
-  // decir quien guardó un `YYYY-MM-DD`. `fechaCierre` se guarda así, y el
-  // código viejo de ese sitio ya pasaba por aquí: esto no es una precaución
-  // nueva, es no perder la que había.
-  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return fechaLocalDeISO(v);
-  const t = Date.parse(v);
-  return Number.isFinite(t) ? new Date(t) : null;
-};
+// La decisión vive en `src/instante-guardado.js`, para que los dos sitios de
+// `ot.jsx` puedan pasar por ella: `App.jsx` importa `ot.jsx` y la vuelta no
+// se puede. El comentario largo del porqué está allá.
 
 // Las cuatro frases que esos cinco sitios imprimen. Viven aquí, fuera del JSX,
 // por lo mismo que `frasePlazoRestante` y `frescuraDeGP`: una frase decidida

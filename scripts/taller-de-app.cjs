@@ -37,6 +37,7 @@
 const path = require('path');
 
 const raiz = path.resolve(__dirname, '..');
+const { preludioDeModulos, ARCHIVO: ARCHIVO_APP } = require('./extraer-de-app.cjs');
 const { parse } = require(path.join(raiz, 'node_modules/@babel/parser'));
 const traverse = require(path.join(raiz, 'node_modules/@babel/traverse')).default;
 
@@ -86,7 +87,14 @@ const sinComentarios = (src) => {
 // ── El taller ──────────────────────────────────────────────────────────────
 // Recibe el CÓDIGO como texto —no el archivo— para que la contraprueba pueda
 // mutarlo y volver a correr en el mismo proceso.
-function taller(codigo) {
+// `archivo` sólo sirve para una cosa: resolver los `import` del repo que el
+// código extraído necesite. El TEXTO sigue siendo el que se pasa —que es la
+// razón de ser del taller, para que una contraprueba mute en memoria—; lo que
+// la ruta aporta es desde dónde buscar `./instante-guardado` y compañía. Por
+// omisión, `src/App.jsx`: una copia mutada en /tmp significa los mismos
+// módulos que el original, porque lo que la contraprueba muta es el archivo,
+// no el módulo.
+function taller(codigo, { archivo = ARCHIVO_APP } = {}) {
   const ast = parse(codigo, OPTS);
   const consts = [];
   const porNombre = new Map();
@@ -122,9 +130,17 @@ function taller(codigo) {
         if (m !== n && !necesarios.has(m) && !omitir.has(m)) pendientes.push(m);
       });
     }
-    return consts.filter(c => necesarios.has(c.nombre))
+    // Y lo que NO está en este archivo porque vive en un módulo del repo que
+    // el archivo importa. No se teclea: lo da la capa compartida, que sigue
+    // los imports, se niega ante un módulo con estado mutable y respeta lo que
+    // el banco dobla. Sin este renglón, el día que `instanteGuardado` se mudó
+    // a su propio módulo los cuatro bancos que usan este taller reventaron con
+    // `fechaLocalDeISO is not a function`.
+    const deModulos = preludioDeModulos(archivo, [...necesarios, ...libresDe(src)],
+      { excluir: [...omitir, ...Object.keys(STUBS())] });
+    return [deModulos, consts.filter(c => necesarios.has(c.nombre))
                  .sort((a, b) => a.orden - b.orden)
-                 .map(c => c.fuente).join('\n');
+                 .map(c => c.fuente).join('\n')].filter(Boolean).join('\n');
   };
 
   const STUBS = () => ({

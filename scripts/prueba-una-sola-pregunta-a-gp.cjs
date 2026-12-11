@@ -54,6 +54,7 @@ const raiz = path.resolve(__dirname, '..');
 const { parse } = require(path.join(raiz, 'node_modules/@babel/parser'));
 const traverse = require(path.join(raiz, 'node_modules/@babel/traverse')).default;
 
+const { preludioDeModulos } = require('./extraer-de-app.cjs');
 const noArranco = require('./no-arranco.cjs');
 noArranco.vigilarExcepciones();
 
@@ -121,6 +122,14 @@ function taller(codigo) {
     },
   });
 
+  // El preludio son DOS cosas desde el 2026-12-09: las declaraciones de este
+  // archivo (lo de abajo, que este banco indexa por su cuenta) y las de los
+  // módulos del repo que el archivo importa. Lo segundo no se teclea: lo da la
+  // capa compartida, que sigue los imports, se niega ante un módulo con estado
+  // mutable y respeta lo que el banco dobla. Sin ese renglón, el día que
+  // `instanteGuardado` se mudó a su propio módulo este banco reventó con
+  // `fechaLocalDeISO is not a function`: el nombre llegaba como parámetro y
+  // `STUBS` no lo tenía.
   const preludioPara = (src) => {
     const necesarios = new Set();
     const pendientes = libresDe(src);
@@ -132,9 +141,11 @@ function taller(codigo) {
         if (m !== n && !necesarios.has(m)) pendientes.push(m);
       });
     }
-    return consts.filter(c => necesarios.has(c.nombre))
+    const deModulos = preludioDeModulos(ARCHIVO, [...necesarios, ...libresDe(src)],
+      { excluir: Object.keys(STUBS()) });
+    return [deModulos, consts.filter(c => necesarios.has(c.nombre))
                  .sort((a, b) => a.orden - b.orden)
-                 .map(c => c.fuente).join('\n');
+                 .map(c => c.fuente).join('\n')].filter(Boolean).join('\n');
   };
 
   const STUBS = () => ({

@@ -60,6 +60,10 @@ const raiz = path.resolve(__dirname, '..');
 const { parse } = require(path.join(raiz, 'node_modules/@babel/parser'));
 const traverse = require(path.join(raiz, 'node_modules/@babel/traverse')).default;
 
+// ESTE BANCO TRAE SU PROPIA COPIA DE `taller`, y lleva 152 renglones de
+// deriva contra `taller-de-app.cjs` (medido el 2026-12-09). Migrarlo es
+// trabajo propio; lo que se comparte ya es el preludio de módulos.
+const { preludioDeModulos, ARCHIVO: ARCHIVO_APP } = require('./extraer-de-app.cjs');
 const noArranco = require('./no-arranco.cjs');
 noArranco.vigilarExcepciones();
 
@@ -154,9 +158,14 @@ function taller(codigo) {
         if (m !== n && !necesarios.has(m)) pendientes.push(m);
       });
     }
-    return consts.filter(c => necesarios.has(c.nombre))
+    // Lo que no está en el archivo porque vive en un módulo que el archivo
+    // importa. Lo da la capa compartida: sigue los imports, se niega ante un
+    // módulo con estado mutable y respeta lo que el banco dobla.
+    const deModulos = preludioDeModulos(ARCHIVO_APP,
+      [...necesarios, ...libresDe(prologo)], { excluir: Object.keys(STUBS()) });
+    return [deModulos, consts.filter(c => necesarios.has(c.nombre))
                  .sort((a, b) => a.orden - b.orden)
-                 .map(c => c.fuente).join('\n');
+                 .map(c => c.fuente).join('\n')].filter(Boolean).join('\n');
   };
 
   // Dobles: React fuera de React, y nada más.

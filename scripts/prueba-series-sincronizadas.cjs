@@ -53,6 +53,7 @@ const raiz = path.resolve(__dirname, '..');
 const { parse } = require(path.join(raiz, 'node_modules/@babel/parser'));
 const traverse = require(path.join(raiz, 'node_modules/@babel/traverse')).default;
 
+const { preludioDeModulos, ARCHIVO: ARCHIVO_APP } = require('./extraer-de-app.cjs');
 const noArranco = require('./no-arranco.cjs');
 // Si este banco revienta, es NO ARRANCÓ (2) y no rojo (1). Ver `no-arranco`.
 noArranco.vigilarExcepciones();
@@ -168,7 +169,13 @@ traverse(ast, {
     }
   },
 });
-const PRELUDIO = fuentesHelper.join('\n');
+// Lo que ya no está en `App.jsx` porque vive en un módulo que `App.jsx`
+// importa —`fechaLocalDeISO`, desde el 2026-12-09— entra por la capa
+// compartida y DELANTE: de ella cuelgan las cuentas de abajo.
+const DE_MODULOS = preludioDeModulos(ARCHIVO_APP, HELPERS);
+const nombresDeModulo = [...DE_MODULOS.matchAll(/^const (\w+) =/gm)].map(m => m[1]);
+for (const n of nombresDeModulo) hallados.add(n);
+const PRELUDIO = [DE_MODULOS, fuentesHelper.join('\n')].filter(Boolean).join('\n');
 // Si falta uno, el preludio revienta al evaluarse y la excepción se classifica
 // como NO ARRANCÓ (2) por el vigilante de arriba. Se pregunta antes y por
 // nombre para que el informe diga CUÁL falta en vez de dejar una traza de

@@ -40,7 +40,7 @@
 const path = require('path');
 // Este banco arma las piezas con su propio índice, así que el módulo
 // compartido se le pega delante a mano (ver `fuenteDeModulo`).
-const { fuenteDeModulo } = require('./extraer-de-app.cjs');
+const { preludioDeModulos, ARCHIVO: ARCHIVO_APP } = require('./extraer-de-app.cjs');
 const fs = require('fs');
 
 const raiz = path.resolve(__dirname, '..');
@@ -92,8 +92,7 @@ const falta = [];
 // que rompía todo—, así que ahora recorre el camino completo. Mejor que antes:
 // antes sólo comprobaba la copia de la galería, y las otras dos podían estar
 // rotas con este banco en verde. Es exactamente lo que pasó con el #32.
-const PIEZAS_MODULO = ['semanaISO', 'snapshotId', 'fechaLocalDeISO',
-  'ORIGEN_LEGADO', 'ORIGEN_EN_VIVO', 'fechaDeTimestamp', 'evidenciaNormalizada',
+const PIEZAS_MODULO = ['semanaISO', 'snapshotId',   'ORIGEN_LEGADO', 'ORIGEN_EN_VIVO', 'fechaDeTimestamp', 'evidenciaNormalizada',
   'idDePartida', 'evidenciaMigrada', 'evidenciaDeObra', 'evidenciaVigente',
   'semanaDeEvidencia'];
 const PIEZAS_PANTALLA = ['todas', 'partidas', 'porPartida'];
@@ -112,7 +111,11 @@ if (falta.length) {
 // Igual que en `prueba-evidencia-por-semana`: `App.jsx` importa
 // `archivoEnCotea` y esta caja se arma rebanando declaraciones, así que el
 // módulo se pega delante. Fuente de verdad, no doble.
-const cuerpoModulo = fuenteDeModulo('src/archivo-en-cotea.js') + '\n'
+// `fechaLocalDeISO` salió de `PIEZAS_MODULO` el 2026-12-10: vive en
+// `src/instante-guardado.js` y entra por la capa compartida, que sigue los
+// imports. `archivo-en-cotea` se sigue pegando entero porque este banco arma
+// las piezas con su propio índice y no pasa por `fuenteDe`.
+const cuerpoModulo = preludioDeModulos(ARCHIVO_APP, PIEZAS_MODULO) + '\n'
   + PIEZAS_MODULO.map(n => `const ${n} = ${modulo[n]};`).join('\n');
 const desenvolverMemo = (código) => {
   const m = /^useMemo\s*\(([\s\S]*),\s*\[[^\]]*\]\s*\)$/.exec(código.trim());
