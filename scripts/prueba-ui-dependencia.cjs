@@ -87,13 +87,6 @@
 //   · volver a escribir «FOSMON CONSTRUCCIONES» a mano en el encabezado
 //        → 1 roja, la del barrido. El defecto original eran DOS sitios con la
 //          misma cadena literal; arreglar uno dejaba el otro.
-//   · `vanLasOT = (usuario, obra) => !!obra?.cargaOT`, como estaba
-//        → 1 roja: con la bandera prendida —así está sembrada OBRA DEMO 3—
-//          el municipio vuelve a ver «Cargar Orden de Trabajo».
-//   · `vaElInterruptorOT = () => false`, escondiéndola "por limpieza"
-//        → 1 roja: la constructora se queda sin manera de prender la función.
-//   · `vanLasOT = usuario => !esDependencia(usuario)`, ignorando la bandera
-//        → 2 rojas: el bloque le aparece a toda obra de constructora.
 //   · `camposContrato = () => CAMPOS_CONTRATO.constructora`, dejando el
 //     formulario como estaba
 //        → 13 rojas: no se pregunta la empresa ejecutante, ni su RFC, ni el
@@ -282,7 +275,6 @@ const NECESARIOS = [
   'RUTAS_SOLO_CONSTRUCTORA', 'seSuscribe',
   'DESTINOS_DEPENDENCIA', 'destinoNav', 'navTab',
   'PRODUCTO', 'nombreOrg', 'papelDeLaObra',
-  'vanLasOT', 'vaElInterruptorOT',
   'CAMPOS_CONTRATO', 'camposContrato', 'ROLES_EDITAN_CONTRATO_D', 'puedeEditarContrato',
   'MODALIDADES_ADJUDICACION', 'PERMISOS', 'can',
   'ROLES_MARCA_C', 'ROLES_MARCA_D', 'puedeEditarMarca',
@@ -894,10 +886,8 @@ const montarGP = () => {
       const PRODUCTO = ${decl['PRODUCTO']};
       const nombreOrg = ${decl['nombreOrg']};
       const papelDeLaObra = ${decl['papelDeLaObra']};
-      const vanLasOT = ${decl['vanLasOT']};
-      const vaElInterruptorOT = ${decl['vaElInterruptorOT']};
       return { PRODUCTO, nombreOrg, papelDeLaObra,
-               vanLasOT, vaElInterruptorOT };`)();
+             };`)();
 
   const DEP  = { rol: 'supervisor_obra', tipo: 'dependencia',  orgId: 'coatzacoalcos' };
   const CONS = { rol: 'director_general', tipo: 'constructora', orgId: 'fosmon' };
@@ -1133,8 +1123,6 @@ const montarGP = () => {
       guardia: 'el marcador es un ternario sobre `esDep`; a la dependencia le dice `usuario@dependencia.gob.mx`' },
     { frag: 'los equipos de FOSMON asignados',
       guardia: 'sub-pestaña «maquinaria», que no está en SUBTABS_OPERACION_DEPENDENCIA' },
-    { frag: 'Recomendado para TAMSA',
-      guardia: '`vaElInterruptorOT(usuario)`, que es `!esDependencia(usuario)`' },
   ];
 
   const nombresEnPantalla = [];
@@ -1182,32 +1170,12 @@ const montarGP = () => {
       + `y se pueden borrar: ${huerfanas.map(e => `«${e.frag}»`).join(', ')})`);
   }
 
-  // ── Órdenes de Trabajo ─────────────────────────────────────────────────────
-  // La OT es la orden que el cliente industrial le gira al contratista por
-  // SAP. Un municipio no gira órdenes de trabajo: gira un contrato y estima.
-  //
-  // El caso que importa es con la bandera PRENDIDA, porque así está sembrada
-  // OBRA DEMO 3: esconder la casilla del formulario y dejar el render colgando
-  // de `obra.cargaOT` habría seguido pintando el bloque en la demo.
-  const OBRA_CON = { id: 'OP-2026-001', cargaOT: true };
-  const OBRA_SIN = { id: 'OP-2026-002' };
-
-  check(bar.vanLasOT(DEP, OBRA_CON) === false,
-    'una dependencia no ve el bloque de OT ni con la bandera prendida en la obra',
-    'cargaOT: true');
-  check(bar.vanLasOT(DEP, OBRA_SIN) === false, 'y menos sin bandera');
-  check(bar.vaElInterruptorOT(DEP) === false,
-    'ni la casilla para prenderla en Información del contrato');
-
-  check(bar.vanLasOT(CONS, OBRA_CON) === true,
-    'una constructora con la bandera prendida sigue viendo el bloque  ·  TAMSA');
-  check(bar.vanLasOT(CONS, OBRA_SIN) === false,
-    'y sin bandera no lo ve: eso ya lo hacía la bandera y sigue haciéndolo');
-  check(bar.vaElInterruptorOT(CONS) === true,
-    'pero la casilla se queda en constructora, también en las obras que no la usan',
-    'un interruptor invisible es una función que no existe');
-  check(bar.vanLasOT(CONS, null) === false && bar.vanLasOT(CONS, undefined) === false,
-    'sin obra cargada todavía tampoco se pinta');
+  // AQUÍ SE MEDÍAN LAS ÓRDENES DE TRABAJO, y se fueron con ellas: se
+  // retiraron del producto el 2026-12-11 porque se construyeron para TAMSA,
+  // no funcionaron ahí y no van a aplicar a ningún proyecto. Lo que
+  // afirmaban —que a un municipio no se le ofrece un documento que no gira—
+  // ya no tiene sujeto. Medido antes de borrar: cero obras con la bandera y
+  // cero órdenes guardadas en producción.
 
   // ══════════════════════════════════════════════════════════════════════════
   // 4quater) EL FORMULARIO DEL CONTRATO

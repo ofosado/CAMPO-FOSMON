@@ -11,7 +11,6 @@ import { getStorage, ref as storageRef, uploadString, getDownloadURL, deleteObje
 import { archivoEnCotea } from "./archivo-en-cotea";
 import { fechaLocalDeISO, instanteGuardado } from "./instante-guardado";
 import { getFunctions, httpsCallable } from "firebase/functions";
-import { CargarOT, HistoricoOT } from "./ot.jsx";
 import { subscribeToPWAUpdates } from "./pwa-update.js";
 // La marca del producto. Los maestros vienen del paquete de marca (`paquete/`,
 // Manual v1.0) y se copiaron a `src/assets/brand` para que el bundler los
@@ -5600,9 +5599,9 @@ const fechaEnPalabras = (d) => d instanceof Date && !isNaN(d)
 // Ausente y «ilegible» no son el mismo estado y no se imprimen igual. Un campo
 // que no está es que nunca se escribió; un campo que no se puede leer es que
 // alguien escribió algo mal, y eso tiene a quién preguntarle.
-// La decisión vive en `src/instante-guardado.js`, para que los dos sitios de
-// `ot.jsx` puedan pasar por ella: `App.jsx` importa `ot.jsx` y la vuelta no
-// se puede. El comentario largo del porqué está allá.
+// La decisión vive en `src/instante-guardado.js`. Salió de aquí para que
+// `ot.jsx` pudiera usarla; las Órdenes de Trabajo se retiraron el 2026-12-11 y con ellas `src/ot.jsx`,
+// y el módulo se queda: la decisión tiene UNA casa. El porqué largo, allá.
 
 // Las cuatro frases que esos cinco sitios imprimen. Viven aquí, fuera del JSX,
 // por lo mismo que `frasePlazoRestante` y `frescuraDeGP`: una frase decidida
@@ -10284,28 +10283,12 @@ const nombreOrg = (marca, usuario) =>
  */
 const papelDeLaObra = usuario => esDependencia(usuario) ? 'art73' : 'interno';
 
-/**
- * ¿Va el bloque de Órdenes de Trabajo en Avance físico?
- *
- * La OT es un documento INTERNO del contratista: la orden que su cliente
- * industrial le gira por SAP, con su folio y sus partidas. Se construyó para
- * TAMSA y para obras como TAMSA. Un municipio no gira órdenes de trabajo: gira
- * un contrato, y de ahí en adelante estima. Así que en una dependencia el
- * bloque no va — ni «Cargar Orden de Trabajo» ni el histórico.
- *
- * El corte NO puede ser sólo esconder el interruptor del formulario de
- * Contrato: la bandera ya viene puesta en los datos. OBRA DEMO 3 se sembró con
- * `cargaOT: true`, así que quitar la casilla y dejar el render colgando de la
- * bandera habría seguido pintando el bloque. Se pregunta por los dos.
- *
- * El interruptor va aparte porque responde otra cosa —si se puede PRENDER—, y
- * en constructora se queda: el bloque ya está escondido para quien no lo usa
- * (es lo que hace la bandera), y esconder también la casilla dejaría la
- * función sin manera de encenderse. Un interruptor invisible es una función
- * que no existe.
- */
-const vanLasOT = (usuario, obra) => !esDependencia(usuario) && !!obra?.cargaOT;
-const vaElInterruptorOT = usuario => !esDependencia(usuario);
+// Las Órdenes de Trabajo se retiraron el 2026-12-11: se construyeron para
+// TAMSA, no funcionaron ahí y no van a aplicar a ningún proyecto. Con ellas
+// se fueron `vanLasOT`, `vaElInterruptorOT`, la bandera `cargaOT` y
+// `src/ot.jsx` entero. Medido antes de borrar: en producción, 7 obras, CERO
+// con la bandera y CERO órdenes guardadas — no se huerfanó ningún dato.
+
 
 // ── CÓMO SE LLAMA LA MISMA PANTALLA EN CADA ORGANIZACIÓN ───────────────────
 // Hay una palabra que significa dos cosas distintas, y es la que más aparece:
@@ -19735,15 +19718,6 @@ function Operacion({subTab:subTabPedido,setSubTab,obra,setObra,rol,usuario,
       <>
         <MiniDashAvance obra={obra} subs={subs} historialAvance={historialAvance} recorteHistorial={recorteHistorial}
           notasSemana={notasSemana} onGuardarNota={onGuardarNota}/>
-        {/* Órdenes de Trabajo — ver `vanLasOT`: la bandera de la obra Y que la
-            sesión sea de una constructora. La OT es documento interno suyo. */}
-        {vanLasOT(usuario, obra) && (
-          <>
-            <CargarOT obra={obra} subs={subs} setSubs={setSubs} fbDb={fbDb} fbStor={fbStor}
-              usuario={usuario} onCargada={()=>setCambiosPendientes&&setCambiosPendientes(true)}/>
-            <HistoricoOT obra={obra} subs={subs} setSubs={setSubs} fbDb={fbDb}/>
-          </>
-        )}
         <Captura subs={subs} setSubs={setSubs} maquinaria={maquinaria} setMaquinaria={setMaquinaria}
           materiales={materiales} setMateriales={setMateriales}
           rol={rol} obra={obra} forceTab="volumenes"
@@ -27572,7 +27546,6 @@ function Contrato({obra, setObra, rol, usuario, subs, subsCargados}) {
       // dentro de Avance físico que parsea la OT SAP y matchea partidas. Se
       // conserva tal cual venga: del lado dependencia no hay casilla para
       // cambiarla y este guardado no debe apagar lo que alguien más prendió.
-      cargaOT: !!obra.cargaOT,
     };
     // Los del formulario, más los tres que no están en ninguna tabla porque no
     // se editan ahí: el nombre viene del alta de la obra y las dos fechas, de
@@ -27867,38 +27840,6 @@ function Contrato({obra, setObra, rol, usuario, subs, subsCargados}) {
             )}
           </div>
 
-          {/* Carga de Órdenes de Trabajo (PDF) — ver `vaElInterruptorOT`.
-              En constructora se queda, también en las obras que no la usan: la
-              bandera ya esconde el bloque de Avance físico, y esconder además
-              la casilla dejaría la función sin manera de encenderse. */}
-          {vaElInterruptorOT(usuario) && (
-          <div style={{marginTop:14,paddingTop:12,borderTop:`0.5px solid ${C.border}`}}>
-            <div style={{fontSize:9,color:C.textMut,marginBottom:6,textTransform:"uppercase",letterSpacing:"0.04em"}}>
-              Órdenes de Trabajo (PDF)
-            </div>
-            {editar ? (
-              <label style={{display:"flex",alignItems:"flex-start",gap:8,cursor:"pointer"}}>
-                <input type="checkbox" checked={!!obra.cargaOT}
-                  onChange={e=>f("cargaOT", e.target.checked)}
-                  style={{marginTop:3}}/>
-                <div>
-                  <div style={{fontSize:12,color:C.textPri,fontWeight:600}}>Activar carga de OT en PDF</div>
-                  <div style={{fontSize:10,color:C.textMut,lineHeight:1.4,marginTop:2}}>
-                    Muestra el bloque "Cargar Orden de Trabajo" y el histórico
-                    de OT en Avance físico. El residente puede subir el PDF de
-                    la OT SAP y el sistema detecta las partidas, suma cantidades
-                    y guarda el histórico semanal. Recomendado para TAMSA y
-                    similares.
-                  </div>
-                </div>
-              </label>
-            ) : (
-              <div style={{fontSize:12,color:C.textSec}}>
-                {obra.cargaOT ? "Activada" : "No activada"}
-              </div>
-            )}
-          </div>
-          )}
         </Card>
       )}
 

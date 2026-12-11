@@ -14,9 +14,11 @@
 // `/archivo/*` desde el dominio de cotea y lo manda al bucket por detrás.
 //
 // ── POR QUÉ ESTÁ EN SU PROPIO MÓDULO ───────────────────────────────────────
-// Lo usan `App.jsx` y `ot.jsx`, y `ot.jsx` no puede importar de `App.jsx`.
-// Escrito dos veces serían dos respuestas a «¿de dónde se baja este archivo?»,
-// y la que se quedara vieja no fallaría: serviría la URL que delata.
+// Nació compartido entre `App.jsx` y `ot.jsx`, porque `ot.jsx` no podía
+// importar de `App.jsx`. las Órdenes de Trabajo se retiraron el 2026-12-11 y con ellas `src/ot.jsx`, así
+// que hoy lo usa un solo archivo — y se queda aquí igual: escrito dos veces
+// serían dos respuestas a «¿de dónde se baja este archivo?», y la que se
+// quedara vieja no fallaría, serviría la URL que delata.
 //
 // ── LAS DOS DECISIONES QUE NO SON OBVIAS ───────────────────────────────────
 //
