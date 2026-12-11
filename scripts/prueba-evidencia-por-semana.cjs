@@ -44,7 +44,7 @@
 const path = require('path');
 // Este banco arma las piezas con su propio índice, así que el módulo
 // compartido se le pega delante a mano (ver `fuenteDeModulo`).
-const { fuenteDeModulo } = require('./extraer-de-app.cjs');
+const { preludioDeModulos, ARCHIVO: ARCHIVO_APP } = require('./extraer-de-app.cjs');
 const { } = require('./extraer-de-app.cjs');
 const fs = require('fs');
 
@@ -97,8 +97,7 @@ const D = (n) => { if (!(n in dentro)) falta.push(n); return dentro[n] || 'null'
 // El aplanado se mudó al módulo (#30). Este banco sigue entrando por `subs`
 // crudos, así que ahora recorre `evidenciaDeObra` → `todas`: el camino entero,
 // no sólo el último tramo.
-const PIEZAS_MODULO = ['semanaISO', 'snapshotId', 'fechaLocalDeISO',
-  'ORIGEN_LEGADO', 'ORIGEN_EN_VIVO', 'fechaDeTimestamp', 'evidenciaNormalizada',
+const PIEZAS_MODULO = ['semanaISO', 'snapshotId',   'ORIGEN_LEGADO', 'ORIGEN_EN_VIVO', 'fechaDeTimestamp', 'evidenciaNormalizada',
   'idDePartida', 'evidenciaMigrada', 'evidenciaDeObra', 'evidenciaVigente',
   'semanaDeEvidencia',
   'lunesDeClaveSemana', 'MESES_CORTO', 'etiquetaSemanaCorta',
@@ -110,7 +109,11 @@ const PIEZAS_MODULO = ['semanaISO', 'snapshotId', 'fechaLocalDeISO',
 // `evidenciaNormalizada` revienta con «archivoEnCotea is not defined». Se pega
 // el fuente DE VERDAD, no un doble: la URL que la pantalla pinta es la que
 // esa función devuelve.
-const cuerpoModulo = fuenteDeModulo('src/archivo-en-cotea.js') + '\n'
+// `fechaLocalDeISO` salió de `PIEZAS_MODULO` el 2026-12-10: vive en
+// `src/instante-guardado.js` y entra por la capa compartida, que sigue los
+// imports. `archivo-en-cotea` se sigue pegando entero porque este banco arma
+// las piezas con su propio índice y no pasa por `fuenteDe`.
+const cuerpoModulo = preludioDeModulos(ARCHIVO_APP, PIEZAS_MODULO) + '\n'
   + PIEZAS_MODULO.map(n => `const ${n} = ${M(n)};`).join('\n');
 
 // `todas`, `semanas` y `partidas` son `useMemo(() => …, [deps])`: lo que hace

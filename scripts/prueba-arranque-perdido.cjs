@@ -72,6 +72,14 @@ const RAIZ_NOMBRES = [
   'huecoDeArranque', 'fraseHuecoDeArranque',
 ];
 
+// Lo que `App.jsx` ya no declara porque vive en un módulo que importa
+// —`fechaLocalDeISO`, desde el 2026-12-09— entra por la capa compartida.
+// Sin esto, `huecoDeArranque` reventaba con `fechaLocalDeISO is not
+// defined` a media corrida: el banco no arrancaba y la conducta se quedaba
+// sin comprobar, que es lo peligroso.
+const { preludioDeModulos } = require('./extraer-de-app.cjs');
+const DE_MODULOS = preludioDeModulos(ARCH_APP, RAIZ_NOMBRES);
+
 const src = fs.readFileSync(ARCH_APP, 'utf8');
 const ast = parse(src, OPTS);
 const trozos = [];
@@ -94,7 +102,8 @@ traverse(ast, {
   },
 });
 
-const app = new Function(`${trozos.join('\n')}\n;return {${[...vistos].join(',')}};`)();
+for (const m of DE_MODULOS.matchAll(/^const (\w+) =/gm)) vistos.add(m[1]);
+const app = new Function(`${DE_MODULOS}\n${trozos.join('\n')}\n;return {${[...vistos].join(',')}};`)();
 const {
   huecoDeArranque, fraseHuecoDeArranque, estadoPorSemana, snapshotId,
   HUECO_POR_RECORTE, HUECO_SIN_CIERRES,

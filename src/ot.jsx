@@ -14,6 +14,7 @@ import { doc, setDoc, getDoc, collection, getDocs, deleteDoc } from "firebase/fi
 import { ref as storageRef, uploadBytes, getDownloadURL } from "firebase/storage";
 import { conOrg } from "./rutas-org";
 import { archivoEnCotea } from "./archivo-en-cotea";
+import { instanteGuardado } from "./instante-guardado";
 
 // Las rutas de arriba son LÓGICAS. Quien decide dónde viven de verdad es
 // `conOrg` (src/rutas-org.js): raíz para una constructora, `orgs/{oid}/` para
@@ -346,9 +347,14 @@ export function CargarOT({ obra, subs, setSubs, fbDb, fbStor, usuario, onCargada
       const dupSnap = await getDoc(refOT(fbDb, obra.id, "ordenes_trabajo", meta.numero));
       if (dupSnap.exists()) {
         const d = dupSnap.data();
-        const cuando = d.subidoEn ? new Date(d.subidoEn).toLocaleString("es-MX") : "fecha desconocida";
+        // Se pregunta si la fecha se puede LEER, no si el campo está: antes,
+        // un `subidoEn` ilegible sacaba «Invalid Date» dentro del aviso que
+        // explica por qué no se sube la OT otra vez.
+        const i = instanteGuardado(d.subidoEn);
+        const cuando = i ? `el ${i.toLocaleString("es-MX")}`
+          : (d.subidoEn ? "en una fecha que no se puede leer" : "en fecha desconocida");
         const quien = d.subidoPorNombre || d.subidoPor || "usuario desconocido";
-        throw new Error(`La OT ${meta.numero} ya fue cargada el ${cuando} por ${quien}. No la subo otra vez para evitar duplicar avance.`);
+        throw new Error(`La OT ${meta.numero} ya fue cargada ${cuando} por ${quien}. No la subo otra vez para evitar duplicar avance.`);
       }
 
       // Matchear
@@ -751,7 +757,13 @@ export function HistoricoOT({ obra, subs, setSubs, fbDb }) {
                 <button style={{ ...S.btnSec, color: "#A32D2D" }} onClick={() => eliminarOT(ot)}>Eliminar OT</button>
               </div>
               <div style={{ fontSize: 9, color: "#8B94A6", marginTop: 6 }}>
-                Subida por {ot.subidoPorNombre || ot.subidoPor || "—"} · {ot.subidoEn ? new Date(ot.subidoEn).toLocaleString("es-MX") : ""}
+                Subida por {ot.subidoPorNombre || ot.subidoPor || "—"}{(() => {
+                  const i = instanteGuardado(ot.subidoEn);
+                  if (i) return ` · ${i.toLocaleString("es-MX")}`;
+                  // Ausente e ilegible no se dicen igual: lo primero es que
+                  // nunca se escribió, lo segundo es que alguien escribió mal.
+                  return ot.subidoEn ? " · con fecha ilegible" : "";
+                })()}
               </div>
             </div>
           )}

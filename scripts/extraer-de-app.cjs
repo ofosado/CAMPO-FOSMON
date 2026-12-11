@@ -370,30 +370,32 @@ function cierreDe(fuente, { archivo = ARCHIVO, excluir = [] } = {}) {
 // delante. Se pide a la vista y no se deduce, porque seguir imports solo no
 // se puede hacer bien —hay módulos con estado mutable de nivel superior— y un
 // índice que trae de más cambia la caja de quien no pidió nada.
-// ── EL FUENTE DE UN MÓDULO DEL REPO, ENTERO ────────────────────────────────
+// ── EL PRELUDIO QUE LE FALTA A UN BANCO CON EXTRACTOR PROPIO ───────────────
 //
-// Dos mecanismos, y la regla de cuál toca es la misma pregunta: **¿quién
-// extrae?**
+// Doce bancos indexan `App.jsx` por su cuenta: sacan un trozo por DÓNDE vive
+// —el prólogo de un componente, el cuerpo de un `useEffect`— y le arman el
+// preludio con las declaraciones de módulo que ese trozo usa. Ninguno pasa por
+// `fuenteDe`, así que ninguno hereda el seguimiento de imports, y el día que
+// una cuenta se mudó a su propio módulo los doce se quedaron sin resolverla.
 //
-//   · Si el banco pide por `fuenteDe` / `deApp` / `deArchivo`, no hace nada:
-//     desde el 2026-12-01 el cierre SIGUE los imports del repo y trae lo que
-//     haga falta, sin que nadie declare el grafo por segunda vez.
-//   · Si el banco tiene su propio extractor —quedan dos,
-//     `prueba-evidencia-por-semana` y `prueba-galeria-cliente`, que arman las
-//     piezas con su propio índice— esto le da el fuente del módulo para
-//     pegarlo delante. Borrarlo el 2026-12-01 los dejó sin arrancar con
-//     `archivoEnCotea is not defined`, y eso midió para qué servía.
+// Reescribirles el extractor es otra rama. Lo que necesitan es UN renglón: el
+// fuente de las declaraciones que su trozo necesita y que **no están en su
+// archivo** porque viven en un módulo del repo que ese archivo importa.
 //
-// Lo que falta para que haya UN mecanismo no es esto: es que esos dos bancos
-// pidan por la capa compartida. Es trabajo propio (ver el #107).
+// Se construye con `fuenteDe` y se queda sólo con lo que vino de fuera
+// (`rango < 0`): así el seguimiento de imports, la negativa ante un módulo con
+// estado mutable y la decisión de que gana el doble del banco valen aquí
+// también, sin una segunda implementación que se desincronice.
 //
-// Se pega el fuente DE VERDAD, no un doble: lo que se mide es la función que
-// corre en producción.
-function fuenteDeModulo(rutaRelativa) {
-  const f = path.resolve(RAIZ, rutaRelativa);
-  if (!fs.existsSync(f)) throw new SimboloPerdido([rutaRelativa], 'el repositorio');
-  return fs.readFileSync(f, 'utf8').replace(/^export\s+/gm, '');
+// `libres` son los identificadores que el trozo usa y no declara. No hace
+// falta que estén completos: `fuenteDe` cierra transitivamente.
+function preludioDeModulos(archivo, libres, { excluir = [] } = {}) {
+  const pedidos = [...new Set([].concat(libres).flat())];
+  if (!pedidos.length) return '';
+  const { piezas } = fuenteDe(archivo, pedidos, { tolerante: true, excluir });
+  return piezas.filter(p => (p.rango || 0) < 0).map(p => p.fuente).join('\n\n');
 }
+
 
 function deArchivo(archivo, ...nombres) {
   // La opción `modulos` ya no existe: hasta el 2026-12-01 había que declararle
@@ -423,6 +425,6 @@ const deFunciones = (...nombres) => deArchivo(ARCHIVO_FUNCIONES, ...nombres);
 const fuenteDeApp = (nombres, opciones) => fuenteDe(ARCHIVO, nombres, opciones);
 
 module.exports = {
-  deApp, deFunciones, deArchivo, fuenteDe, fuenteDeApp, cierreDe, fuenteDeModulo,
+  deApp, deFunciones, deArchivo, fuenteDe, fuenteDeApp, cierreDe, preludioDeModulos,
   SimboloPerdido, ARCHIVO, ARCHIVO_FUNCIONES,
 };
