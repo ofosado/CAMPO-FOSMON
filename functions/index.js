@@ -2651,6 +2651,25 @@ exports.refrescarGP = onCall({
     const r = await descargarYGuardarGPPorObra({
       usuario: GP_USUARIO.value(), password: GP_PASSWORD.value(),
     });
+    // ── EL BOTÓN TAMBIÉN ANOTA, Y POR EL MISMO SITIO ──────────────────────
+    //
+    // Hasta el 2026-12-15 sólo anotaba el trabajo diario, y eso dejaba dos
+    // huecos. Medido ese día en producción: el cron de las 8:00 del 14 falló,
+    // alguien apretó Refrescar a las 10:55 y el dato entró — y el chip se
+    // calló, pero **por casualidad**: el escritor pisa el documento entero con
+    // `set()` y de paso borró el campo. El día que alguien ponga un `merge`
+    // ahí, el chip seguiría acusando sobre un refresco que sí entró.
+    //
+    // Y el hueco de verdad es el otro: un Refrescar que FALLA no dejaba nada,
+    // así que el chip seguía enseñando lo que dejó el cron de la mañana en vez
+    // de lo que el usuario acaba de ver. Quien aprieta un botón y ve que falla
+    // espera que la pantalla se entere.
+    //
+    // Va DESPUÉS del escritor a propósito: el escritor pisa el documento, así
+    // que anotar antes sería anotar y borrarlo.
+    const sinError = r.obrasConError.length === 0;
+    await anotarIntentoDeGP(sinError, sinError ? "" :
+      `${r.obrasConError.length} de ${r.totalObras} obras no respondieron`);
     return {
       ok: true,
       totalObras: r.totalObras,
@@ -2663,6 +2682,7 @@ exports.refrescarGP = onCall({
       obrasConError: r.obrasConError,
     };
   } catch (e) {
+    await anotarIntentoDeGP(false, e && e.message);
     throw new HttpsError("internal", `Error al refrescar GP: ${e.message}`);
   }
 });

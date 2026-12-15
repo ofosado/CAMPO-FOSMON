@@ -60,17 +60,26 @@ const MUTANTES_APP = [
 
 const MUTANTES_FN = [
   { nombre: 'una corrida fallida deja de anotar el motivo junto al dato',
-    de: `    await anotarIntentoDeGP(false, e && e.message);`,
-    a:  `    await Promise.resolve();` },
+    de: `    await registrarFalloDeSalud("gp_sync", e, { duracionMs: Date.now() - t0 });\n    await anotarIntentoDeGP(false, e && e.message);`,
+    a:  `    await registrarFalloDeSalud("gp_sync", e, { duracionMs: Date.now() - t0 });` },
   { nombre: 'una corrida buena no limpia el contador, y la pantalla miente al revés',
     de: `    fallosSeguidos: ok ? 0 : previos + 1,`,
     a:  `    fallosSeguidos: previos + 1,` },
   { nombre: 'la anotación pisa el documento entero y se lleva el dato con ella',
     de: `    await ref.set({ ultimoIntento: intento }, { mergeFields: ["ultimoIntento"] });`,
     a:  `    await ref.set({ ultimoIntento: intento });` },
+  { nombre: 'el botón Refrescar deja de anotar su propio fallo',
+    de: `    await anotarIntentoDeGP(false, e && e.message);\n    throw new HttpsError("internal", \`Error al refrescar GP: \${e.message}\`);`,
+    a:  `    throw new HttpsError("internal", \`Error al refrescar GP: \${e.message}\`);` },
+  // Válida como JavaScript a propósito: lo que rompe es el ORDEN. Anotar antes
+  // de escribir no revienta — el escritor pisa el documento y borra el campo—,
+  // y deja la pantalla callada, que se ve igual que el acierto.
+  { nombre: 'el botón anota ANTES de escribir, así que el escritor se lleva la anotación',
+    de: `    const r = await descargarYGuardarGPPorObra({\n      usuario: GP_USUARIO.value(), password: GP_PASSWORD.value(),\n    });\n    // ── EL BOTÓN TAMBIÉN ANOTA`,
+    a:  `    await anotarIntentoDeGP(true, "");\n    const r = await descargarYGuardarGPPorObra({\n      usuario: GP_USUARIO.value(), password: GP_PASSWORD.value(),\n    });\n    // ── EL BOTÓN TAMBIÉN ANOTA` },
   { nombre: 'una corrida parcial se reporta como buena, y el consolidado mezcla dos fechas',
-    de: `    await anotarIntentoDeGP(sinError, sinError ? "" :`,
-    a:  `    await anotarIntentoDeGP(true, sinError ? "" :` },
+    de: `    await anotarIntentoDeGP(sinError, sinError ? "" :\n      \`\${r.obrasConError.length} de \${r.totalObras} obras no respondieron\`);\n  } catch (e) {`,
+    a:  `    await anotarIntentoDeGP(true, sinError ? "" :\n      \`\${r.obrasConError.length} de \${r.totalObras} obras no respondieron\`);\n  } catch (e) {` },
 ];
 
 if (!process.env.SIN_CONTRAPRUEBA) {
@@ -268,15 +277,50 @@ const conBase = async (previo, ok, motivo) => {
   // camino bueno anota lo que de verdad pasó —una corrida parcial no es buena,
   // porque el consolidado ya mezcla dos fechas—.
   const fn = fs.readFileSync(ARCHIVO_FN, 'utf8');
-  check(/await anotarIntentoDeGP\(false, e && e\.message\);/.test(fn),
-    'el camino de fallo anota el motivo del error',
-    /anotarIntentoDeGP\(false/.test(fn) ? '' : 'NO LA LLAMA');
-  check(/await anotarIntentoDeGP\(sinError, sinError \? "" :/.test(fn),
-    'y el camino bueno anota `sinError`, no un `true` tecleado',
-    /anotarIntentoDeGP\(true/.test(fn) ? 'anota un `true` fijo' : '');
-  check((fn.match(/anotarIntentoDeGP\(/g) || []).length === 3,
-    'y son exactamente esos dos sitios más la declaración: ni uno nuevo sin mirar',
+  // Acotado al trabajo diario: desde el 2026-12-15 el botón tiene llamadas de
+  // la misma forma, y mirar el archivo entero dejaba que una satisficiera la
+  // aserción de la otra — la mutación del cron pasaba sin que nadie la viera.
+  const cron = fn.slice(fn.indexOf('exports.actualizarGPSheet'),
+                        fn.indexOf('exports.refrescarGP'));
+  check(/await anotarIntentoDeGP\(false, e && e\.message\);/.test(cron),
+    'el camino de fallo del cron anota el motivo del error',
+    /anotarIntentoDeGP\(false/.test(cron) ? '' : 'NO LA LLAMA');
+  check(/await anotarIntentoDeGP\(sinError, sinError \? "" :/.test(cron),
+    'y su camino bueno anota `sinError`, no un `true` tecleado',
+    /anotarIntentoDeGP\(true/.test(cron) ? 'anota un `true` fijo' : '');
+  check((fn.match(/anotarIntentoDeGP\(/g) || []).length === 5,
+    'y son exactamente cuatro llamadas más la declaración: ni una nueva sin mirar',
     `${(fn.match(/anotarIntentoDeGP\(/g) || []).length} apariciones`);
+
+  // ── EL BOTÓN REFRESCAR, QUE ES EL OTRO CAMINO ──────────────────────────
+  // Medido en producción el 2026-12-15: el cron de las 8:00 del 14 falló y el
+  // dato entró a las 10:55, o sea por el botón. Si sólo anota el cron, un
+  // Refrescar que falla deja al chip enseñando lo de la mañana en vez de lo
+  // que el usuario acaba de ver.
+  const refrescar = fn.slice(fn.indexOf('exports.refrescarGP'),
+                             fn.indexOf('exports.refrescarGPDesdeHoja'));
+  check(/await anotarIntentoDeGP\(sinError,/.test(refrescar),
+    'el botón anota cuando entra, para que el chip se calle por diseño y no de casualidad',
+    /anotarIntentoDeGP\(/.test(refrescar) ? '' : 'NO ANOTA');
+  check(/await anotarIntentoDeGP\(false, e && e\.message\);/.test(refrescar),
+    'y anota cuando falla, que es el hueco que de verdad se veía');
+
+  // ── EL ORDEN ES PORTANTE, ASÍ QUE SE VIGILA ────────────────────────────
+  // El escritor guarda con `set()` sobre el documento entero, así que pisa
+  // `ultimoIntento`. Anotar ANTES de escribir sería anotar y borrarlo, y eso
+  // no revienta: deja el campo ausente, que la pantalla lee como «nada que
+  // decir». Un defecto que se ve igual que el acierto no lo caza nadie.
+  for (const [donde, trozo] of [
+    ['el trabajo diario', fn.slice(fn.indexOf('exports.actualizarGPSheet'),
+                                   fn.indexOf('exports.refrescarGP'))],
+    ['el botón Refrescar', refrescar],
+  ]) {
+    const escribe = trozo.indexOf('descargarYGuardarGPPorObra');
+    const anota = trozo.indexOf('await anotarIntentoDeGP(');
+    check(escribe >= 0 && anota > escribe,
+      `${donde}: anota DESPUÉS de escribir, porque el escritor pisa el documento`,
+      escribe < 0 ? 'no se halló el escritor' : `escritor en ${escribe}, anotación en ${anota}`);
+  }
 
   console.log(`\n${fallas === 0 ? 'VERDE' : `ROJO · ${fallas} en rojo`} — ${fallas === 0
     ? 'un dato viejo manda a llamar a quien opera la fuente, no a apretar un botón.'
