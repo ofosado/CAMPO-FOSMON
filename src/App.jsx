@@ -28482,6 +28482,41 @@ const ROLES_CONFIG_D = ["director_obras","subdirector"];
 // módulo—, que es justo lo que hace que esto se cuele sin que nadie lo vea.
 const ROLES_VEN_SALUD = ["director_general","director_operaciones","gerente_construccion","admin_sistema"];
 const veConfiguracion = (rol) => ROLES_CONFIG_C.includes(rol) || ROLES_CONFIG_D.includes(rol);
+// ── LA INSIGNIA NO CUENTA LO QUE NADIE MIRÓ ────────────────────────────────
+//
+// Suma dos cosas que piden ir a ver: los renglones de salud en rojo y las
+// alertas sin leer. **La segunda no siempre está medida.** `PanelAlertas` es
+// el único que evalúa las reglas, y lo hace al abrirlo: medido el 2026-12-15,
+// son SEIS lecturas por obra —`subs`, `maquinaria`, `otros_gastos`,
+// `historial`, `info` y `programa`—, o sea ~42 con las siete obras de hoy.
+// Correrlas en cada sesión para encender una insignia no se hace.
+//
+// Lo que no se vale es lo que pasaba: el conteo nacía en `0`, y `0` se lee
+// como «no hay nada», cuando lo cierto es «nadie ha mirado». Es el mismo
+// defecto que este renglón vino a cerrar, puesto en el botón que lo anuncia.
+//
+// `null` es «sin medir» y no es cero. Cuando falta esa mitad, la insignia
+// enseña lo que SÍ sabe con un `+` detrás —la misma convención que ya usa la
+// campana para una cota inferior— y, si no sabe nada, un punto: algo que no
+// se puede confundir con una cuenta. El porqué va en el `title`, que es donde
+// cabe una frase.
+//
+// El arreglo de fondo —contarlas sin abrir el panel— pide que el motor de
+// riesgos corra en el servidor, y hoy vive SÓLO en el front: moverlo es
+// compartirlo, no copiarlo. Es trabajo propio, no el remate de éste.
+const insigniaDePendientes = (alertasNoLeidas, saludRojos) => {
+  const salud = Number(saludRojos) || 0;
+  const medidas = alertasNoLeidas !== null && alertasNoLeidas !== undefined;
+  const alertas = medidas ? Number(alertasNoLeidas) || 0 : 0;
+  const total = salud + alertas;
+  const detalle = medidas
+    ? `${salud} en salud · ${alertas} alerta(s) sin leer`
+    : `${salud} en salud · las alertas no se han evaluado todavía: se cuentan al abrir «Alertas activas»`;
+  if (medidas) return { texto: total > 0 ? String(total) : "", medido: true, detalle };
+  // Sin medir: lo que se sabe, con `+`; y si no se sabe nada, un punto.
+  return { texto: salud > 0 ? `${salud}+` : "·", medido: false, detalle };
+};
+
 function MenuConfiguracion({screen, setScreen, alertasNoLeidas, saludRojos, rol}){
   const [abierto, setAbierto] = useState(false);
   const ref = useRef(null);
@@ -28494,7 +28529,11 @@ function MenuConfiguracion({screen, setScreen, alertasNoLeidas, saludRojos, rol}
   }, [abierto]);
   // Algunas opciones solo para ciertos roles
   const opciones = [
-    { id: "alertas", label: "Alertas activas", badge: alertasNoLeidas,
+    // La entrada lleva el mismo criterio que el botón: `null` no es `0`. Un
+    // renglón «Alertas activas» sin insignia se lee como «no hay ninguna».
+    { id: "alertas", label: "Alertas activas",
+      badge: alertasNoLeidas === null || alertasNoLeidas === undefined
+        ? "·" : alertasNoLeidas,
       visible: true },
     // Los mismos roles que `esAdminDeOrg()` en firestore.rules, de los dos
     // tipos: cada admin administra a la gente de SU organización.
@@ -28520,7 +28559,7 @@ function MenuConfiguracion({screen, setScreen, alertasNoLeidas, saludRojos, rol}
   // Antes contaba sólo las alertas, y el respaldo podía llevar tres domingos
   // caído con el botón limpio: el #26 entero es eso, un rojo que sólo se ve
   // si ya fuiste a verlo.
-  const pendientes = (alertasNoLeidas || 0) + (saludRojos || 0);
+  const pendientes = insigniaDePendientes(alertasNoLeidas, saludRojos);
 
   return <div ref={ref} style={{position:"relative"}}>
     <button onClick={()=>setAbierto(v=>!v)}
@@ -28530,11 +28569,12 @@ function MenuConfiguracion({screen, setScreen, alertasNoLeidas, saludRojos, rol}
         color:enConfig?C.bg:C.textMut,cursor:"pointer",whiteSpace:"nowrap",
         display:"flex",alignItems:"center",gap:5}}>
       <span>Configuración</span>
-      {pendientes > 0 && (
-        <span style={{background:C.red,color:"#fff",fontSize:9,fontWeight:700,
+      {pendientes.texto && (
+        <span title={pendientes.detalle}
+          style={{background:pendientes.medido?C.red:C.textMut,color:"#fff",fontSize:9,fontWeight:700,
           borderRadius:99,minWidth:14,height:14,padding:"0 4px",
           display:"inline-flex",alignItems:"center",justifyContent:"center"}}>
-          {pendientes}
+          {pendientes.texto}
         </span>
       )}
       <span style={{fontSize:8,opacity:0.7}}>▾</span>
@@ -28553,7 +28593,7 @@ function MenuConfiguracion({screen, setScreen, alertasNoLeidas, saludRojos, rol}
               color: activo ? C.caliza : C.textPri, fontWeight: activo ? 600 : 400,
               border:"none",borderBottom:`0.5px solid ${C.border}`,cursor:"pointer",textAlign:"left"}}>
             <span>{opt.label}</span>
-            {opt.badge > 0 && (
+            {(opt.badge === "·" || opt.badge > 0) && (
               <span style={{background:C.red,color:"#fff",fontSize:9,fontWeight:700,
                 borderRadius:99,minWidth:16,height:16,padding:"0 5px",
                 display:"inline-flex",alignItems:"center",justifyContent:"center"}}>
@@ -30435,7 +30475,9 @@ export default function App(){
   // Fechas de última actualización por módulo, para detectar pendientes de captura
   const[fechasModulos,setFechasModulos]=useState({});  // {maquinaria:isoDate, materiales:isoDate, nomina:isoDate}
   // Conteo de alertas no leídas en el panel de Configuración (badge)
-  const[alertasNoLeidasCount,setAlertasNoLeidasCount]=useState(0);
+  // `null`, no `0`: hasta que alguien abre «Alertas activas» nadie las ha
+  // evaluado, y `0` se leería como «no hay ninguna». Ver `insigniaDePendientes`.
+  const[alertasNoLeidasCount,setAlertasNoLeidasCount]=useState(null);
 
   // ── LOS ROJOS DE SALUD, SIN QUE NADIE ABRA LA PANTALLA ───────────────────
   //

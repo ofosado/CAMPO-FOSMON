@@ -53,8 +53,15 @@ const MUTANTES = [
     de: `    enRojo:   filas.filter(f => f.color === C.red).length,`,
     a:  `    enRojo:   filas.filter(f => f.e && f.e.ok === false).length,` },
   { nombre: 'la insignia vuelve a contar sólo las alertas y se olvida de la salud',
-    de: `  const pendientes = (alertasNoLeidas || 0) + (saludRojos || 0);`,
-    a:  `  const pendientes = (alertasNoLeidas || 0);` },
+    de: `  const total = salud + alertas;`,
+    a:  `  const total = alertas;` },
+  // ── LO QUE TRAJO EL 2026-12-15, Y QUE NO TENÍA VIGILANTE ───────────────
+  { nombre: 'el conteo de alertas vuelve a nacer en cero, que se lee como «no hay ninguna»',
+    de: `  const[alertasNoLeidasCount,setAlertasNoLeidasCount]=useState(null);`,
+    a:  `  const[alertasNoLeidasCount,setAlertasNoLeidasCount]=useState(0);` },
+  { nombre: 'sin medir vuelve a presentarse como una cuenta exacta, sin el `+`',
+    de: `  return { texto: salud > 0 ? \`\${salud}+\` : "·", medido: false, detalle };`,
+    a:  `  return { texto: salud > 0 ? String(salud) : "", medido: false, detalle };` },
   { nombre: 'la pantalla vuelve a hacer su propia suma en vez de la compartida',
     de: `  const enRojo   = resumen.enRojo;`,
     a:  `  const enRojo   = 0;` },
@@ -205,20 +212,48 @@ const todoAlDia = () => Object.fromEntries(JOBS_PROGRAMADOS.map(j =>
   // La expresión se EXTRAE del archivo y se ejecuta: no se copia aquí, que
   // sería comprobar el banco contra sí mismo.
   console.log('\n§3 · el número que acaba pintado en el botón');
-  const { corre } = pantallasDe(ARCHIVO_APP,
-    [{ dueño: 'MenuConfiguracion', nombre: 'pendientes' }],
-    { queFalta: () => 'no encontré la cuenta `pendientes` dentro de `MenuConfiguracion`: ' +
-      'es la que decide el número de la insignia' });
-  const pendientes = (alertasNoLeidas, saludRojos) =>
-    corre('MenuConfiguracion', 'pendientes', { alertasNoLeidas, saludRojos });
+  // Desde el 2026-12-15 la decisión vive en `insigniaDePendientes`, fuera del
+  // componente: lo que la insignia dice ya no es sólo una suma, porque una de
+  // sus dos mitades puede no estar medida.
+  const { insigniaDePendientes: ins } = deArchivo(ARCHIVO_APP, 'insigniaDePendientes');
+  const pendientes = (alertasNoLeidas, saludRojos) => ins(alertasNoLeidas, saludRojos);
   {
-    check(pendientes(0, 2) === 2, 'dos rojos de salud y ninguna alerta → 2', String(pendientes(0, 2)));
-    check(pendientes(3, 0) === 3, 'tres alertas y ningún rojo → 3', String(pendientes(3, 0)));
-    check(pendientes(3, 2) === 5, 'las dos cosas se suman: el botón dice cuánto hay que mirar',
-      String(pendientes(3, 2)));
-    check(pendientes(0, null) === 0 && pendientes(2, null) === 2,
-      'y un `null` —no se pudo medir la salud— no revienta la suma ni inventa un rojo',
-      `${pendientes(0, null)} / ${pendientes(2, null)}`);
+    check(pendientes(0, 2).texto === '2', 'dos rojos de salud y ninguna alerta → 2',
+      pendientes(0, 2).texto);
+    check(pendientes(3, 0).texto === '3', 'tres alertas y ningún rojo → 3', pendientes(3, 0).texto);
+    check(pendientes(3, 2).texto === '5', 'las dos cosas se suman: el botón dice cuánto hay que mirar',
+      pendientes(3, 2).texto);
+    check(pendientes(0, null).texto === '' && pendientes(2, null).texto === '2',
+      'y un `null` en la salud —no se pudo medir— no revienta la suma ni inventa un rojo',
+      `«${pendientes(0, null).texto}» / «${pendientes(2, null).texto}»`);
+
+    // ── Y LA MITAD QUE NADIE MIDIÓ ───────────────────────────────────────
+    // `PanelAlertas` evalúa las reglas al abrirlo —seis lecturas por obra—,
+    // así que hasta entonces el conteo no existe. Cero sería mentira.
+    check(pendientes(null, 0).texto === '·' && pendientes(null, 0).medido === false,
+      'sin alertas medidas y sin rojos, la insignia pone un punto, no un cero',
+      `«${pendientes(null, 0).texto}»`);
+    check(pendientes(null, 2).texto === '2+',
+      'con dos rojos y las alertas sin medir, dice «2+»: es una cota, no una cuenta',
+      `«${pendientes(null, 2).texto}»`);
+    check(pendientes(undefined, 1).texto === '1+',
+      'y `undefined` cuenta igual que `null`: tampoco se ha mirado',
+      `«${pendientes(undefined, 1).texto}»`);
+    check(/no se han evaluado/.test(pendientes(null, 0).detalle),
+      'y el porqué va en el detalle, que es donde cabe una frase',
+      pendientes(null, 0).detalle);
+    check(pendientes(0, 0).texto === '' && pendientes(0, 0).medido === true,
+      'medido y en cero sí es cero: no se pinta nada, y eso es cierto',
+      `«${pendientes(0, 0).texto}»`);
+
+    // La cuenta puede estar perfecta y el defecto seguir vivo si la app le
+    // entrega un cero de arranque. Con qué NACE el conteo es parte de la
+    // conducta, no un detalle de implementación.
+    const app = fs.readFileSync(ARCHIVO_APP, 'utf8');
+    check(/const\[alertasNoLeidasCount,setAlertasNoLeidasCount\]=useState\(null\);/.test(app),
+      'y el conteo nace SIN MEDIR, no en cero: nadie ha abierto el panel todavía',
+      /useState\(0\)\;/.test(app.slice(app.indexOf('alertasNoLeidasCount') - 60,
+        app.indexOf('alertasNoLeidasCount') + 80)) ? 'NACE EN CERO' : '');
   }
 
   // ═══ §4 · A QUIÉN SE LE PIDE EL DOCUMENTO ═════════════════════════════════
