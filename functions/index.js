@@ -2529,6 +2529,9 @@ exports.vigilarDenegaciones = onSchedule({
       patas: m.patas,
       firma: !!m.firma,
       rutaDeRetorno: !!m.rutaEntera,
+      // Las rutas por nombre y estado: el día que una se caiga, el registro
+      // dice CUÁL, sin tener que volver a medir el DNS para enterarse.
+      rutas: m.rutas || [],
       dmarc: m.dmarc || "",
     });
   } catch (e) {
@@ -2902,22 +2905,39 @@ const ROLES_RESUMEN_SEMANAL = ["director_general", "director_operaciones", "gere
 //   1. LA FIRMA (DKIM) — `resend._domainkey.<dominio>` publica la llave con la
 //      que Resend firma. Alinea con el dominio del `From`, así que basta por
 //      sí sola para pasar DMARC.
-//   2. LA RUTA DE RETORNO — `send.<dominio>`, con su propio SPF y su MX. Es el
-//      Return-Path que Resend pone en cada mensaje; su documentación lo dice
-//      así: «By default, Resend uses the send subdomain for the Return-Path
-//      address», y «This return path is set in the email headers of every
-//      email you send through Resend». El SPF se evalúa contra el dominio del
-//      sobre, que es ése, y alinea con la raíz por organización.
+//   2. LA RUTA DE RETORNO — un subdominio con su propio SPF y su MX. Es el
+//      Return-Path que Resend pone en cada mensaje. El SPF se evalúa contra el
+//      dominio del sobre, que es ése, y alinea con la raíz por organización.
 //
-// CORRECCIÓN A LO QUE DECÍA EL #150, medido el 2026-11-23 con `dig`: el
-// renglón afirmaba que no había subdominio de retorno y que la entrega iba en
-// UNA sola pata. `send.cotea.com.mx` SÍ existe —CNAME a `send.forge.rmta.net`,
-// SPF propio con tres `ip4:` y MX a `feedback.forge.rmta.net`—, así que las dos
-// patas están puestas. Y de ahí se sigue lo otro que el renglón tenía al
-// revés: el SPF de la raíz —`v=spf1 include:secureserver.net -all`, el de
-// GoDaddy— NO necesita incluir a Resend, porque el sobre no sale de la raíz.
-// Editarlo no tumba el correo del producto. Lo que lo tumbaría es borrar el
-// DKIM o borrar los registros de `send.`, y eso es lo que esto mide.
+//      **CUÁL subdominio es, no se puede saber desde el DNS**, y esto lo daba
+//      por sabido. Hasta el 2026-12-15 tenía `send.<dominio>` tecleado, con la
+//      documentación de Resend de respaldo: «By default, Resend uses the send
+//      subdomain for the Return-Path address». Ese día se leyó la cabecera de
+//      un correo REAL del producto y decía otra cosa:
+//
+//          Return-Path: <…@rsend.cotea.com.mx>
+//          spf=pass (… designates 54.240.9.107 as permitted sender)
+//
+//      Los dos subdominios existen y apuntan a proveedores DISTINTOS —`send.`
+//      a `_spf.forge.rmta.net`, la infraestructura propia de Resend, y
+//      `rsend.` a `amazonses.com`, la anterior—, que es lo que deja una
+//      migración a medio camino. O sea que la sonda estaba verde sobre un
+//      subdominio por el que, al menos ese día, no salió el correo.
+//
+//      Lo que la sonda puede afirmar es lo que mide: qué rutas publica el
+//      dominio y cuáles están completas. **Cuál de ellas carga el correo sólo
+//      lo dice una cabecera recibida**, y eso no se lee desde un cron.
+//
+// CORRECCIÓN A LO QUE DECÍA EL #150, medido el 2026-11-23 con `dig` y
+// confirmado el 2026-12-15 con una cabecera: el renglón afirmaba que no había
+// subdominio de retorno y que la entrega iba en UNA sola pata. Hay dos rutas
+// publicadas y las dos están completas, así que las dos patas están puestas. Y
+// de ahí se sigue lo otro que el renglón tenía al revés: el SPF de la raíz
+// —`v=spf1 include:secureserver.net -all`, el de GoDaddy— NO necesita incluir
+// a Resend, porque el sobre no sale de la raíz. Editarlo no tumba el correo
+// del producto. Lo que lo tumbaría es borrar el DKIM, o borrar la ruta de
+// retorno por la que de verdad sale — y por eso se miden TODAS las que el
+// dominio publique, no una elegida de antemano.
 //
 // Por qué se mide el DNS y no la entrega: medir la entrega de verdad exige
 // mandar un mensaje y leer sus cabeceras en un buzón, y eso ni se puede hacer
@@ -2976,22 +2996,52 @@ async function medirLaEntregaDelCorreo(dns, from) {
     catch (e) { return ausenciaOReventar(e); }
   };
 
-  const retorno = `send.${dominio}`;
+  // Los subdominios que Resend ha usado como ruta de retorno. Se miran los
+  // DOS porque el DNS no dice cuál carga el correo —eso sólo lo dice una
+  // cabecera— y porque una migración a medio camino deja los dos publicados.
+  // Una ruta que el dominio NO publica no es un fallo: es que no existe.
+  const CANDIDATAS = ["send", "rsend"];
+
   const firma = (await txt(`resend._domainkey.${dominio}`))
     .some((r) => /p=[A-Za-z0-9+/]{40,}/.test(r));
-  const spfRetorno = (await txt(retorno)).find((r) => /^v=spf1\b/i.test(r)) || "";
-  const retornoAutoriza = /(^|\s)(ip4:|ip6:|include:|a[:\s]|mx[:\s])/i.test(spfRetorno);
-  const mxRetorno = await mx(retorno);
+
+  const rutas = [];
+  for (const sub of CANDIDATAS) {
+    const nombre = `${sub}.${dominio}`;
+    const spf = (await txt(nombre)).find((r) => /^v=spf1\b/i.test(r)) || "";
+    const autoriza = /(^|\s)(ip4:|ip6:|include:|a[:\s]|mx[:\s])/i.test(spf);
+    const susMx = await mx(nombre);
+    // Publicada = tiene algo. Entera = tiene las dos mitades que un sobre
+    // necesita: quién puede mandar por ella (SPF) y a dónde rebota (MX).
+    const publicada = !!spf || susMx.length > 0;
+    rutas.push({ nombre, publicada, entera: autoriza && susMx.length > 0, autoriza, mx: susMx.length });
+  }
+
+  const publicadas = rutas.filter((r) => r.publicada);
+  const enteras = publicadas.filter((r) => r.entera);
+  // A medias es peor que ausente: existe, parece puesta, y no sostiene un
+  // sobre. Si Resend decide usarla, el correo se va a spam sin error.
+  const aMedias = publicadas.filter((r) => !r.entera);
+
   const spfRaiz = (await txt(dominio)).find((r) => /^v=spf1\b/i.test(r)) || "";
   const dmarc = (await txt(`_dmarc.${dominio}`)).find((r) => /^v=DMARC1\b/i.test(r)) || "";
 
-  const rutaEntera = retornoAutoriza && mxRetorno.length > 0;
+  // La segunda pata está si hay AL MENOS UNA ruta entera y NINGUNA a medias.
+  // Las dos condiciones: sin ninguna entera no hay por dónde salir, y una a
+  // medias es una trampa puesta esperando a que Resend la elija.
+  const rutaEntera = enteras.length > 0 && aMedias.length === 0;
   const patas = (firma ? 1 : 0) + (rutaEntera ? 1 : 0);
+  const retorno = enteras.map((r) => r.nombre).join(" y ") || "ninguna";
 
   const faltan = [];
   if (!firma) faltan.push(`la firma: resend._domainkey.${dominio} ya no publica llave`);
-  if (!retornoAutoriza) faltan.push(`el SPF de la ruta de retorno ${retorno}`);
-  else if (!mxRetorno.length) faltan.push(`el MX de la ruta de retorno ${retorno}`);
+  if (!publicadas.length) faltan.push(
+    `una ruta de retorno: el dominio no publica ninguna de ${CANDIDATAS.map((c) => `${c}.`).join(" ni ")}`);
+  for (const r of aMedias) {
+    faltan.push(!r.autoriza
+      ? `el SPF de la ruta de retorno ${r.nombre}, que existe a medias`
+      : `el MX de la ruta de retorno ${r.nombre}, que existe a medias`);
+  }
 
   const politica = /p=\s*([a-z]+)/i.exec(dmarc)?.[1]?.toLowerCase() || "";
   const notas = [
@@ -3004,7 +3054,10 @@ async function medirLaEntregaDelCorreo(dns, from) {
   ];
 
   const mensaje = patas === 2
-    ? `dos patas: firma DKIM y ruta de retorno ${retorno} con SPF y MX · ${notas.join(" · ")}`
+    ? `dos patas: firma DKIM y ruta de retorno ${retorno} con SPF y MX` +
+      (enteras.length > 1
+        ? ` · hay ${enteras.length} rutas publicadas y completas; cuál carga el correo no lo dice el DNS, lo dice una cabecera recibida`
+        : "") + ` · ${notas.join(" · ")}`
     : patas === 1
       ? `UNA SOLA PATA — falta ${faltan.join(" y ")} · si se cae la que queda, ` +
         `todo el correo del producto se va a spam sin error · ${notas.join(" · ")}`
@@ -3012,7 +3065,10 @@ async function medirLaEntregaDelCorreo(dns, from) {
         `autenticado y ${politica === "none" || !dmarc ? "depende del humor del buzón" : `DMARC dice ${politica}`} · ${notas.join(" · ")}`;
 
   return { ok: patas === 2, dominio, patas, firma, rutaEntera,
-    mxRetorno: mxRetorno.length, dmarc: politica, mensaje };
+    // Se guardan las rutas medidas, no un conteo: el día que una se caiga,
+    // el registro dice CUÁL estaba y cuál no, sin tener que volver a medir.
+    rutas: rutas.map((r) => `${r.nombre}:${r.publicada ? (r.entera ? "entera" : "a-medias") : "no-publicada"}`),
+    dmarc: politica, mensaje };
 }
 
 const MXN_FMT = (n) => `$${Math.abs(Number(n) || 0).toLocaleString("es-MX", {
