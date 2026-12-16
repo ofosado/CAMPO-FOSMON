@@ -82,11 +82,18 @@ const MUT_FUNCS = [
       de: `  .map((f) => (Array.isArray(f) ? f.join("") : String(f || "")));`,
       a:  `  .map((f) => (Array.isArray(f) ? f[0] : String(f || "")));` },
     { nombre: 'la ruta de retorno se declara entera sin su MX: los rebotes dejan de volver',
-      de: `  const rutaEntera = retornoAutoriza && mxRetorno.length > 0;`,
-      a:  `  const rutaEntera = retornoAutoriza;` },
+      de: `    rutas.push({ nombre, publicada, entera: autoriza && susMx.length > 0, autoriza, mx: susMx.length });`,
+      a:  `    rutas.push({ nombre, publicada, entera: autoriza, autoriza, mx: susMx.length });` },
     { nombre: 'un SPF sin un solo mecanismo —que no autoriza a nadie— vuelve a pasar por pata',
-      de: `  const retornoAutoriza = /(^|\\s)(ip4:|ip6:|include:|a[:\\s]|mx[:\\s])/i.test(spfRetorno);`,
-      a:  `  const retornoAutoriza = !!spfRetorno;` },
+      de: `    const autoriza = /(^|\\s)(ip4:|ip6:|include:|a[:\\s]|mx[:\\s])/i.test(spf);`,
+      a:  `    const autoriza = !!spf;` },
+    // ── LO QUE ESTE CAMBIO TRAE, Y QUE NO TENÍA VIGILANTE ────────────────
+    { nombre: 'la sonda vuelve a mirar un solo subdominio elegido de antemano',
+      de: `  const CANDIDATAS = ["send", "rsend"];`,
+      a:  `  const CANDIDATAS = ["send"];` },
+    { nombre: 'una ruta publicada A MEDIAS vuelve a pasar por buena',
+      de: `  const rutaEntera = enteras.length > 0 && aMedias.length === 0;`,
+      a:  `  const rutaEntera = enteras.length > 0;` },
     { nombre: 'el dominio se vuelve a teclear en vez de salir del remitente',
       de: `async function medirLaEntregaDelCorreo(dns, from) {\n  const dominio = dominioDelRemitente(from);`,
       a:  `async function medirLaEntregaDelCorreo(dns, from) {\n  const dominio = "cotea.com.mx";` },
@@ -168,12 +175,17 @@ const PRODUCCION = {
     'cotea.com.mx': [['v=spf1 include:secureserver.net -all']],
     '_dmarc.cotea.com.mx': [['v=DMARC1; p=quarantine; adkim=r; aspf=r; rua=mailto:dmarc_rua@onsecureserver.net;']],
     'resend._domainkey.cotea.com.mx': [enTrozos(`p=${LLAVE}`)],
-    'send.cotea.com.mx': [['v=spf1 ip4:52.3.252.119 ip4:44.222.39.36 ip4:199.249.231.0/24 ~all']],
+    'send.cotea.com.mx': [['v=spf1 include:_spf.forge.rmta.net ~all']],
+    // La SEGUNDA ruta, que esta prueba no sabía que existía. Medida con `dig`
+    // el 2026-12-15, el mismo día que una cabecera real mostró que el correo
+    // salía por AQUÍ y no por `send.`.
+    'rsend.cotea.com.mx': [['v=spf1 include:amazonses.com ~all']],
   },
   mx: {
     'cotea.com.mx': [{ priority: 0, exchange: 'smtp.secureserver.net' },
       { priority: 10, exchange: 'mailstore1.secureserver.net' }],
     'send.cotea.com.mx': [{ priority: 10, exchange: 'feedback.forge.rmta.net' }],
+    'rsend.cotea.com.mx': [{ priority: 10, exchange: 'feedback-smtp.us-east-1.amazonses.com' }],
   },
 };
 
@@ -215,7 +227,7 @@ const medir = async (dns, from) => {
   try { return await medirLaEntregaDelCorreo(dns, from); }
   catch (e) {
     return { reventó: e, ok: null, patas: null, firma: null, rutaEntera: null,
-      mxRetorno: null, dominio: null, dmarc: null, mensaje: `REVENTÓ: ${e.message}` };
+      rutas: null, dominio: null, dmarc: null, mensaje: `REVENTÓ: ${e.message}` };
   }
 };
 
@@ -229,17 +241,28 @@ const medir = async (dns, from) => {
   check(hoy.patas === 2 && hoy.ok === true,
     'las dos patas están puestas: firma DKIM y ruta de retorno con SPF y MX',
     `patas=${hoy.patas} · ok=${hoy.ok}`);
-  check(hoy.firma === true && hoy.rutaEntera === true && hoy.mxRetorno === 1,
-    'y las tres piezas se midieron por separado, no se dedujeron una de otra',
-    `firma=${hoy.firma} · ruta=${hoy.rutaEntera} · mx=${hoy.mxRetorno}`);
+  check(hoy.firma === true && hoy.rutaEntera === true
+        && (hoy.rutas || []).every(r => /:entera$/.test(r)),
+    'y las piezas se midieron por separado, no se dedujeron una de otra',
+    `firma=${hoy.firma} · ruta=${hoy.rutaEntera} · ${(hoy.rutas || []).join(' ')}`);
+
+  // Lo que este banco no sabía: hay DOS rutas publicadas, y el DNS no dice
+  // cuál carga el correo. La sonda tiene que verlas las dos y decirlo.
+  check((hoy.rutas || []).length === 2,
+    've las dos rutas que el dominio publica, no una elegida de antemano',
+    (hoy.rutas || []).join(' · '));
+  check(/cu\u00e1l carga el correo no lo dice el DNS/.test(hoy.mensaje),
+    'y dice en voz alta que cuál de las dos lleva el correo no lo puede saber desde el DNS',
+    hoy.mensaje.slice(0, 110));
   check(hoy.dominio === 'cotea.com.mx',
     'el dominio medido es el del remitente de verdad',
     hoy.dominio);
   check(hoy.dmarc === 'quarantine',
     'y la política de DMARC queda registrada: es la que decide qué pasa si falla',
     `p=${hoy.dmarc}`);
-  check(/dos patas/.test(hoy.mensaje) && /send\.cotea\.com\.mx/.test(hoy.mensaje),
-    'el mensaje nombra la ruta de retorno, que es el registro que hay que ir a ver',
+  check(/dos patas/.test(hoy.mensaje)
+        && /send\.cotea\.com\.mx/.test(hoy.mensaje) && /rsend\.cotea\.com\.mx/.test(hoy.mensaje),
+    'el mensaje nombra LAS DOS rutas, que son los registros que hay que ir a ver',
     hoy.mensaje);
 
   // ═══ §2 · SE CAE LA FIRMA ═════════════════════════════════════════════════
@@ -258,38 +281,53 @@ const medir = async (dns, from) => {
     'y por qué importa: lo que sigue a la segunda caída es spam SIN error',
     /sin error/.test(sinFirma.mensaje) ? 'lo dice' : 'NO LO DICE');
 
-  // ═══ §3 · SE CAE LA RUTA DE RETORNO ═══════════════════════════════════════
-  console.log('\n§3 · alguien borra los registros de `send.`');
-  const sinRuta = await medir(
-    dnsArmado(sin(PRODUCCION, 'send.cotea.com.mx')), FROM);
+  // ═══ §3 · SE CAE UNA RUTA, Y LUEGO LA OTRA ═══════════════════════════════
+  // Reescrita el 2026-12-15: el dominio publica DOS rutas de retorno, así que
+  // borrar una ya no deja la entrega colgando de la firma — la otra la
+  // sostiene. Lo que sí la tumba es quedarse sin ninguna.
+  console.log('\n§3 · se cae una ruta, y la entrega aguanta');
+  const unaRuta = await medir(dnsArmado(sin(PRODUCCION, 'send.cotea.com.mx')), FROM);
+  check(unaRuta.ok === true && unaRuta.patas === 2,
+    'con la otra ruta en pie, la entrega sigue entera: para eso están las dos',
+    `patas=${unaRuta.patas} · ${(unaRuta.rutas || []).join(' ')}`);
+  check(/rsend\.cotea\.com\.mx con SPF y MX/.test(unaRuta.mensaje),
+    'y el mensaje nombra la que quedó, no la que se fue',
+    unaRuta.mensaje.slice(0, 100));
 
+  console.log('\n§3b · se caen las dos');
+  const sinRuta = await medir(
+    dnsArmado(sin(PRODUCCION, 'send.cotea.com.mx', 'rsend.cotea.com.mx')), FROM);
   check(sinRuta.ok === false && sinRuta.patas === 1 && sinRuta.firma === true,
     'ROJO con una sola pata: queda la firma, y sólo la firma',
     `patas=${sinRuta.patas} · firma=${sinRuta.firma}`);
-  check(/SPF de la ruta de retorno/.test(sinRuta.mensaje),
-    'y nombra la ruta de retorno como lo que falta',
-    sinRuta.mensaje);
+  check(/no publica ninguna/.test(sinRuta.mensaje),
+    'y el mensaje dice que el dominio se quedó sin ninguna ruta de retorno',
+    sinRuta.mensaje.slice(0, 120));
 
-  // El MX solo: el SPF sigue ahí, así que SPF pasaría, pero los rebotes no
-  // vuelven y Resend acaba desverificando el dominio. Media pata no es pata.
-  console.log('\n§4 · queda el SPF de `send.` pero se borra su MX');
-  const sinMx = await medir(
-    dnsArmado({ txt: PRODUCCION.txt, mx: { ...sin(PRODUCCION, 'send.cotea.com.mx').mx } }), FROM);
-  check(sinMx.ok === false && sinMx.rutaEntera === false,
-    'ROJO: sin MX los rebotes no vuelven y la ruta de retorno no está entera',
-    `ruta=${sinMx.rutaEntera} · ok=${sinMx.ok}`);
-  check(/MX de la ruta de retorno/.test(sinMx.mensaje),
-    'y el mensaje distingue «falta el SPF» de «falta el MX»: son dos registros distintos',
-    sinMx.mensaje);
+  // ═══ §3c · UNA RUTA A MEDIAS ES PEOR QUE UNA AUSENTE ═════════════════════
+  // Existe, parece puesta, y no sostiene un sobre. Si Resend la elige, el
+  // correo se va a spam sin un solo error. Cuenta como avería aunque la otra
+  // esté entera, porque cuál se usa no lo decide el DNS.
+  console.log('\n§3c · una ruta publicada a medias');
+  const zonaMedias = { txt: { ...PRODUCCION.txt }, mx: { ...PRODUCCION.mx } };
+  delete zonaMedias.mx['rsend.cotea.com.mx'];
+  const aMedias = await medir(dnsArmado(zonaMedias), FROM);
+  check(aMedias.ok === false,
+    'una ruta con SPF y sin MX no pasa por buena, aunque la otra esté entera',
+    `patas=${aMedias.patas} · ${(aMedias.rutas || []).join(' ')}`);
+  check(/a medias/.test(aMedias.mensaje) && /rsend/.test(aMedias.mensaje),
+    'y el mensaje la nombra: existe, parece puesta y no sostiene un sobre',
+    aMedias.mensaje.slice(0, 130));
 
   // Un SPF que está pero no autoriza a nadie —`v=spf1 -all`, que es lo que
   // queda si alguien «limpia» el registro sin borrarlo— no es una pata. Que el
-  // registro exista no es lo que se mide.
+  // registro exista no es lo que se mide. Con dos rutas vale igual: una
+  // vaciada así cuenta como a medias, aunque la otra esté entera.
   const spfVacio = await medir(
     dnsArmado(conTxt(PRODUCCION, 'send.cotea.com.mx', 'v=spf1 -all')), FROM);
   check(spfVacio.ok === false && spfVacio.rutaEntera === false,
     'un SPF sin un solo mecanismo no autoriza a Resend: no es pata aunque el registro esté',
-    `ruta=${spfVacio.rutaEntera} · ok=${spfVacio.ok}`);
+    `ruta=${spfVacio.rutaEntera} · ${(spfVacio.rutas || []).join(' ')}`);
 
   // ═══ §5 · LA CORRECCIÓN AL #150 ═══════════════════════════════════════════
   //
@@ -318,7 +356,8 @@ const medir = async (dns, from) => {
   // ═══ §6 · LAS DOS CAÍDAS ══════════════════════════════════════════════════
   console.log('\n§6 · se caen las dos');
   const ninguna = await medir(
-    dnsArmado(sin(PRODUCCION, 'resend._domainkey.cotea.com.mx', 'send.cotea.com.mx')), FROM);
+    dnsArmado(sin(PRODUCCION, 'resend._domainkey.cotea.com.mx',
+      'send.cotea.com.mx', 'rsend.cotea.com.mx')), FROM);
   check(ninguna.ok === false && ninguna.patas === 0 && /SIN PATAS/.test(ninguna.mensaje),
     'SIN PATAS, y se distingue de «una sola»: son dos averías con dos urgencias',
     `patas=${ninguna.patas} · ${ninguna.mensaje.slice(0, 60)}…`);
@@ -378,9 +417,9 @@ const medir = async (dns, from) => {
     `patas=${zonaVacia.patas} · ok=${zonaVacia.ok}`);
   // Las de §2–§7 también tienen que haber llegado sin reventar: si un ENOTFOUND
   // reventara, los casos de «borraron el registro» no se habrían medido.
-  check(![sinFirma, sinRuta, sinMx, ninguna, spfVacio].some(r => r.reventó),
+  check(![sinFirma, unaRuta, sinRuta, aMedias, ninguna, spfVacio].some(r => r.reventó),
     'ninguno de los casos de registro borrado reventó: todos se MIDIERON',
-    [sinFirma, sinRuta, sinMx, ninguna, spfVacio].filter(r => r.reventó).length + ' reventaron');
+    [sinFirma, unaRuta, sinRuta, aMedias, ninguna, spfVacio].filter(r => r.reventó).length + ' reventaron');
 
   // ═══ §9 · EL DOMINIO SALE DEL REMITENTE ═══════════════════════════════════
   console.log('\n§9 · el dominio se lee del remitente, no se teclea');
@@ -439,11 +478,14 @@ const medir = async (dns, from) => {
   }
 
   {
-    const { base } = await correrCron(sin(PRODUCCION, 'send.cotea.com.mx'));
+    // Las DOS rutas borradas: con una sola el correo aguanta, así que el rojo
+    // del cron sólo llega cuando no queda ninguna por dónde salir.
+    const { base } = await correrCron(
+      sin(PRODUCCION, 'send.cotea.com.mx', 'rsend.cotea.com.mx'));
     const r = salud(base, 'entrega_correo');
     const d = salud(base, 'permisos_denegados');
     check(!!r && r.ok === false && r.patas === 1,
-      'con la ruta de retorno borrada queda en ROJO',
+      'sin ninguna ruta de retorno queda en ROJO',
       r ? `ok=${r.ok} · patas=${r.patas}` : 'sin renglón');
     check(!!d && d.ok === true,
       'y las denegaciones siguen en VERDE: un DNS roto no es un permiso denegado',
